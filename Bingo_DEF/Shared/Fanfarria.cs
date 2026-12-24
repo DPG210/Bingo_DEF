@@ -7,13 +7,13 @@ public static class Fanfarria
     private static Windows.Media.Playback.MediaPlayer? _reproductor;
 #endif
 
-    public static void Sonar(bool bingo)
+    public static void Sonar(bool bingo, bool navidad)
     {
 #if WINDOWS
         try
         {
             _reproductor ??= new Windows.Media.Playback.MediaPlayer { Volume = 0.6 };
-            var wav = new MemoryStream(CrearWav(bingo));
+            var wav = new MemoryStream(CrearWav(bingo, navidad));
             _reproductor.Source = Windows.Media.Core.MediaSource.CreateFromStream(wav.AsRandomAccessStream(), "audio/wav");
             _reproductor.Play();
         }
@@ -21,10 +21,14 @@ public static class Fanfarria
 #endif
     }
 
-    public static byte[] CrearWav(bool bingo)
+    public static byte[] CrearWav(bool bingo, bool navidad = false)
     {
         const int frecuencia = 22050;
-        (double Hz, double Seg)[] notas = bingo
+        (double Hz, double Seg)[] notas = navidad
+            // Jingle Bells; en la línea suena solo el principio
+            ? [(659, .2), (659, .2), (659, .4), (659, .2), (659, .2), (659, .4),
+               .. bingo ? new (double, double)[] { (659, .2), (784, .2), (523, .3), (587, .1), (659, .8) } : []]
+            : bingo
             ? [(523, .14), (659, .14), (784, .14), (1047, .3), (784, .14), (1047, .7)]
             : [(523, .14), (659, .14), (784, .45)];
 

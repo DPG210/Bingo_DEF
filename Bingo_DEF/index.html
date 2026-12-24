@@ -261,7 +261,33 @@
         .confeti i { position: absolute; top: -20px; width: 10px; height: 16px; animation: caer linear forwards; }
         @keyframes caer { to { transform: translateY(110vh) rotate(900deg); } }
 
+        .emojis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 18px; }
+        .emojis button {
+            min-height: 48px;
+            font-size: 1.6rem;
+            border-radius: 12px;
+            border: 2px solid transparent;
+            background: rgba(255,255,255,0.06);
+            cursor: pointer;
+        }
+        .emojis button.active { border-color: var(--accent); background: rgba(198, 72, 255, 0.22); }
+
+        body.navidad { background: linear-gradient(135deg, #2b0710 0%, #6b1420 50%, #0f4a2c 100%) fixed; }
+        .nieve { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 5; display: none; }
+        body.navidad .nieve { display: block; }
+        .nieve i {
+            position: absolute;
+            top: -10px;
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: rgba(255,255,255,0.65);
+            animation: nevar linear infinite;
+        }
+        @keyframes nevar { to { transform: translate(30px, 105vh); } }
+
         @media (prefers-reduced-motion: reduce) {
+            .nieve { display: none !important; }
             .bola-nueva { animation: none; }
             .confeti { display: none; }
         }
@@ -282,10 +308,13 @@
     </style>
 </head>
 <body>
+    <div class="nieve" id="nieve" aria-hidden="true"></div>
     <div id="login-screen">
         <div class="login-box">
             <h2 style="color: var(--accent)">BINGO</h2>
-            <input type="text" id="nick-input" placeholder="Tu Nick">
+            <input type="text" id="nick-input" placeholder="Tu Nick" maxlength="14">
+            <p style="margin-top: 0; color: #c8d6e5;">Elige tu dibujo</p>
+            <div class="emojis" id="emojis"></div>
             <button class="btn btn-bingo" onclick="entrar()">ENTRAR</button>
         </div>
     </div>
@@ -362,6 +391,8 @@
         let lineaGanada = false;
         let misCartones = [];
         let ultimaBola = null;
+        const EMOJIS = ['🎅', '🤶', '🦌', '⛄', '🦄', '🐶', '🐱', '🦁', '👑', '🍀'];
+        let miEmoji = localStorage.getItem(`bingo_emoji_${sala}`) || EMOJIS[Math.floor(Math.random() * EMOJIS.length)];
         const esperando = new Map(); // premio cantado -> función que deja de esperar la respuesta
 
         function buildSetupKey() {
@@ -522,10 +553,42 @@
             aplicarEstadoLinea();
         }
 
+        function pintarEmojis() {
+            const caja = document.getElementById('emojis');
+            caja.innerHTML = '';
+            EMOJIS.forEach(emoji => {
+                const boton = document.createElement('button');
+                boton.type = 'button';
+                boton.innerText = emoji;
+                boton.classList.toggle('active', emoji === miEmoji);
+                boton.setAttribute('aria-pressed', emoji === miEmoji);
+                boton.onclick = () => { miEmoji = emoji; pintarEmojis(); };
+                caja.appendChild(boton);
+            });
+        }
+
+        // Aparece en la sala de espera de la tele
+        function registrarJugador() {
+            const idKey = `bingo_id_${sala}`;
+            let id = localStorage.getItem(idKey);
+            if (!id) {
+                id = db.ref(`Salas/${sala}/Jugadores`).push().key;
+                localStorage.setItem(idKey, id);
+            }
+            localStorage.setItem(`bingo_emoji_${sala}`, miEmoji);
+            db.ref(`Salas/${sala}/Jugadores/${id}`).set({ nick: miNick, emoji: miEmoji });
+        }
+
+        function crearNieve() {
+            document.getElementById('nieve').innerHTML = Array.from({ length: 18 }, () =>
+                `<i style="left:${Math.random() * 100}%;animation-duration:${6 + Math.random() * 7}s;animation-delay:-${Math.random() * 12}s"></i>`).join('');
+        }
+
         function entrar() {
             miNick = document.getElementById('nick-input').value.trim();
             if (!miNick) return alert("Escribe un nick");
             localStorage.setItem(`bingo_nick_${sala}`, miNick);
+            registrarJugador();
             setupKey = buildSetupKey();
             document.getElementById('nick-label').innerText = "Jugador: " + miNick;
 
@@ -853,6 +916,7 @@
             if (!partida) return;
             if (partida.ronda !== ronda || localStorage.getItem(rondaKey) === null) cambiarRonda(partida.ronda);
             lineaGanada = !!partida.linea;
+            document.body.classList.toggle('navidad', partida.tema === 'navidad');
             aplicarEstadoLinea();
             mostrarBolas(partida.bolas || []);
         });
@@ -860,12 +924,15 @@
         (function iniciarAplicacion() {
             setupKey = buildSetupKey();
             mostrarBolas([]);
+            crearNieve();
+            pintarEmojis();
             if (!miNick) {
                 mostrarLogin();
                 return;
             }
 
             document.getElementById('nick-input').value = miNick;
+            registrarJugador();
             restaurarPartidaGuardada();
         })();
 

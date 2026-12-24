@@ -9,9 +9,9 @@
         <BoxView>
             <BoxView.Background>
                 <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                    <GradientStop Color="#06131A" Offset="0.0" />
-                    <GradientStop Color="#0B3948" Offset="0.5" />
-                    <GradientStop Color="#173F52" Offset="1.0" />
+                    <GradientStop x:Name="Fondo1" Color="#06131A" Offset="0.0" />
+                    <GradientStop x:Name="Fondo2" Color="#0B3948" Offset="0.5" />
+                    <GradientStop x:Name="Fondo3" Color="#173F52" Offset="1.0" />
                 </LinearGradientBrush>
             </BoxView.Background>
         </BoxView>
@@ -42,11 +42,14 @@
                             <Shadow Brush="#000000" Offset="0,10" Radius="18" Opacity="0.35" />
                         </Border.Shadow>
                         <VerticalStackLayout HorizontalOptions="Center" Spacing="12">
-                            <Border x:Name="BolaBorder" WidthRequest="200" HeightRequest="200" StrokeThickness="0" StrokeShape="RoundRectangle 100" BackgroundColor="#5CD1E6">
-                                <Border WidthRequest="142" HeightRequest="142" StrokeThickness="0" StrokeShape="RoundRectangle 71" BackgroundColor="White" HorizontalOptions="Center" VerticalOptions="Center">
-                                    <Label x:Name="CurrentNumberLabel" Text="--" FontSize="86" TextColor="#0B3948" FontAttributes="Bold" HorizontalOptions="Center" VerticalOptions="Center"/>
+                            <VerticalStackLayout x:Name="BolaConjunto" HorizontalOptions="Center">
+                                <Border x:Name="BolaEnganche" IsVisible="False" WidthRequest="44" HeightRequest="20" Margin="0,0,0,-4" StrokeThickness="0" StrokeShape="RoundRectangle 6" BackgroundColor="#E8B923" HorizontalOptions="Center"/>
+                                <Border x:Name="BolaBorder" WidthRequest="200" HeightRequest="200" StrokeThickness="0" StrokeShape="RoundRectangle 100" BackgroundColor="#5CD1E6">
+                                    <Border WidthRequest="142" HeightRequest="142" StrokeThickness="0" StrokeShape="RoundRectangle 71" BackgroundColor="White" HorizontalOptions="Center" VerticalOptions="Center">
+                                        <Label x:Name="CurrentNumberLabel" Text="--" FontSize="86" TextColor="#0B3948" FontAttributes="Bold" HorizontalOptions="Center" VerticalOptions="Center"/>
+                                    </Border>
                                 </Border>
-                            </Border>
+                            </VerticalStackLayout>
                             <Label x:Name="FraseLabel" Text="" TextColor="#FFD700" FontSize="20" FontAttributes="Bold" HeightRequest="54" WidthRequest="280" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" LineBreakMode="WordWrap" MaxLines="2"/>
                             <Label x:Name="BallCounterLabel" Text="Bolas: 0/90" TextColor="#5CD1E6" FontSize="18" FontAttributes="Bold" HorizontalOptions="Center"/>
                         </VerticalStackLayout>
@@ -111,7 +114,7 @@
                             <Shadow Brush="#000000" Offset="0,12" Radius="22" Opacity="0.35" />
                         </Border.Shadow>
                         <VerticalStackLayout Spacing="15">
-                            <Label Text="TABLERO GENERAL" TextColor="#F3F7FA" FontSize="22" HorizontalOptions="Center" FontAttributes="Bold"/>
+                            <Label x:Name="TableroTitulo" Text="TABLERO GENERAL" TextColor="#F3F7FA" FontSize="22" HorizontalOptions="Center" FontAttributes="Bold"/>
                             <Grid x:Name="BingoBoardGrid" RowDefinitions="*,*,*,*,*,*,*,*,*" ColumnDefinitions="*,*,*,*,*,*,*,*,*,*" ColumnSpacing="6" RowSpacing="6" HeightRequest="450" />
                         </VerticalStackLayout>
                     </Border>
@@ -148,11 +151,15 @@
                         <Border.Shadow>
                             <Shadow Brush="#000000" Offset="0,8" Radius="16" Opacity="0.28" />
                         </Border.Shadow>
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="20">
                             <Picker x:Name="VoicePicker" ItemDisplayBinding="{Binding Name}" Title="Voz del Cantor" TextColor="White" TitleColor="#A3CED9" BackgroundColor="#0E1A24"/>
                             <HorizontalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="End">
                                 <CheckBox x:Name="FrasesCheck" IsChecked="True" Color="#C648FF" VerticalOptions="Center" SemanticProperties.Description="Frases del cantor"/>
                                 <Label Text="Frases del cantor" TextColor="#F3F7FA" VerticalOptions="Center"/>
+                            </HorizontalStackLayout>
+                            <HorizontalStackLayout Grid.Column="2" Spacing="4" VerticalOptions="End">
+                                <CheckBox x:Name="NavidadCheck" CheckedChanged="OnNavidadChanged" Color="#C648FF" VerticalOptions="Center" SemanticProperties.Description="Tema de Navidad"/>
+                                <Label Text="Navidad" TextColor="#F3F7FA" VerticalOptions="Center"/>
                             </HorizontalStackLayout>
                         </Grid>
                     </Border>
@@ -176,16 +183,22 @@
             <GraphicsView x:Name="ConfetiView" InputTransparent="True" BackgroundColor="Transparent"/>
         </Grid>
 
-        <Grid x:Name="QRModal" IsVisible="False" BackgroundColor="#CC000000">
-            <Border BackgroundColor="#F7FBFF" Padding="30" HorizontalOptions="Center" VerticalOptions="Center" StrokeShape="RoundRectangle 30">
-                <Border.Shadow>
-                    <Shadow Brush="#000000" Offset="0,14" Radius="22" Opacity="0.35" />
-                </Border.Shadow>
-                <VerticalStackLayout Spacing="20">
-                    <Image x:Name="QRCodeImage" WidthRequest="300" HeightRequest="300"/>
-                    <Button Text="CERRAR" Clicked="OnCloseQRClicked" BackgroundColor="#0B3948" TextColor="White" CornerRadius="14"/>
-                </VerticalStackLayout>
-            </Border>
+        <Grid x:Name="QRModal" IsVisible="False" BackgroundColor="#F0081A22">
+            <ScrollView>
+                <StackLayout x:Name="SalaPanel" Orientation="Horizontal" Spacing="50" Padding="30" HorizontalOptions="Center" VerticalOptions="Center">
+                    <Border BackgroundColor="White" Padding="16" StrokeThickness="0" StrokeShape="RoundRectangle 30" HorizontalOptions="Center" VerticalOptions="Center">
+                        <Image x:Name="QRCodeImage" WidthRequest="430" HeightRequest="430" SemanticProperties.Description="Código QR para entrar en la sala"/>
+                    </Border>
+                    <VerticalStackLayout WidthRequest="560" Spacing="16" VerticalOptions="Center">
+                        <Label Text="¡ÚNETE AL BINGO!" TextColor="#FFD700" FontSize="48" FontAttributes="Bold" HorizontalOptions="Center"/>
+                        <Label Text="Escanea el código con la cámara del móvil" TextColor="White" FontSize="22" HorizontalOptions="Center"/>
+                        <Label x:Name="EnlaceLabel" TextColor="#A7D8E8" FontSize="18" HorizontalOptions="Center"/>
+                        <Label x:Name="JugadoresLabel" Text="Esperando jugadores..." TextColor="#5CD1E6" FontSize="24" FontAttributes="Bold" HorizontalOptions="Center" Margin="0,10,0,0"/>
+                        <FlexLayout x:Name="JugadoresPanel" Wrap="Wrap" JustifyContent="Center" AlignItems="Center" AlignContent="Start" MinimumHeightRequest="130"/>
+                        <Button x:Name="BtnJugar" Text="¡A JUGAR!" Clicked="OnCloseQRClicked" BackgroundColor="#00D27B" TextColor="#06131A" FontSize="22" FontAttributes="Bold" CornerRadius="18" HeightRequest="64" WidthRequest="300" HorizontalOptions="Center"/>
+                    </VerticalStackLayout>
+                </StackLayout>
+            </ScrollView>
         </Grid>
 
         <Grid x:Name="ValidationOverlay" IsVisible="False" BackgroundColor="Transparent">
@@ -206,5 +219,7 @@
                 </VerticalStackLayout>
             </Border>
         </Grid>
+
+        <GraphicsView x:Name="NieveView" IsVisible="False" InputTransparent="True" BackgroundColor="Transparent"/>
     </Grid>
 </ContentPage>

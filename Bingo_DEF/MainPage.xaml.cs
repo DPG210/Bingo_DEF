@@ -42,6 +42,13 @@ public partial class MainPage : ContentPage
     private readonly Confeti _confeti = new();
     private readonly IDispatcherTimer _confetiTimer;
 
+    private readonly Nieve _nieve = new();
+    private readonly IDispatcherTimer _nieveTimer;
+
+    // Sala de espera: un cartelito por jugador
+    private IDisposable? _escuchaJugadores;
+    private readonly Dictionary<string, Label> _jugadores = new();
+
     private readonly FirebaseClient _fb = new FirebaseClient("https://bingov3-1ec3a-default-rtdb.europe-west1.firebasedatabase.app/");
 
     public MainPage(string idRecibido)
@@ -63,8 +70,23 @@ public partial class MainPage : ContentPage
 
         if (BtnVel1 != null) BtnVel1.BackgroundColor = Color.FromArgb("#C648FF");
 
+        NieveView.Drawable = _nieve;
+        _nieveTimer = Dispatcher.CreateTimer();
+        _nieveTimer.Interval = TimeSpan.FromMilliseconds(50);
+        _nieveTimer.Tick += (s, e) =>
+        {
+            _nieve.Avanzar(0.05f);
+            NieveView.Invalidate();
+        };
+
+        // Del 1 de diciembre al 6 de enero se activa solo
+        var hoy = DateTime.Today;
+        NavidadCheck.IsChecked = hoy.Month == 12 || (hoy.Month == 1 && hoy.Day <= 6);
+
         BuildBoard();
         _ = CargarVoces();
+        IniciarEscuchaJugadores();
+        _ = AbrirSalaEsperaAsync();
         IniciarEscuchaAvisos();
         _ = PublicarPartidaAsync();
 
@@ -104,6 +126,7 @@ public partial class MainPage : ContentPage
             Grid.SetRow(RightPanel, 1);
 
             MainScroll.Orientation = ScrollOrientation.Vertical;
+            SalaPanel.Orientation = StackOrientation.Vertical;
         }
         else
         {
@@ -117,7 +140,80 @@ public partial class MainPage : ContentPage
             Grid.SetRow(RightPanel, 0);
 
             MainScroll.Orientation = ScrollOrientation.Vertical;
+            SalaPanel.Orientation = StackOrientation.Horizontal;
         }
+    }
+
+    private void OnNavidadChanged(object? sender, CheckedChangedEventArgs e)
+    {
+        bool navidad = e.Value;
+        Fondo1.Color = Color.FromArgb(navidad ? "#2B0710" : "#06131A");
+        Fondo2.Color = Color.FromArgb(navidad ? "#6B1420" : "#0B3948");
+        Fondo3.Color = Color.FromArgb(navidad ? "#0F4A2C" : "#173F52");
+        TableroTitulo.Text = navidad ? "🎄 TABLERO GENERAL 🎄" : "TABLERO GENERAL";
+        BolaEnganche.IsVisible = navidad;
+        NieveView.IsVisible = navidad;
+        if (navidad) _nieveTimer.Start();
+        else _nieveTimer.Stop();
+
+        _ = PublicarPartidaAsync();
+    }
+
+    private void IniciarEscuchaJugadores()
+    {
+        _escuchaJugadores?.Dispose();
+
+        _escuchaJugadores = _fb.Child("Salas").Child(_idSala).Child("Jugadores")
+            .AsObservable<JObject>()
+            .Subscribe(notif =>
+            {
+                if (notif?.Object == null) return;
+                var clave = notif.Key;
+                var nick = notif.Object["nick"]?.ToString() ?? "Alguien";
+                var emoji = notif.Object["emoji"]?.ToString() ?? "🙂";
+                MainThread.BeginInvokeOnMainThread(() => MostrarJugador(clave, nick, emoji));
+            }, _ => MainThread.BeginInvokeOnMainThread(async () =>
+            {
+                await Task.Delay(3000);
+                IniciarEscuchaJugadores();
+            }));
+    }
+
+    private void MostrarJugador(string clave, string nick, string emoji)
+    {
+        if (nick.Length > 14) nick = nick[..14] + "…";
+        string texto = $"{emoji} {nick}";
+
+        if (_jugadores.TryGetValue(clave, out var existente))
+        {
+            existente.Text = texto;
+            return;
+        }
+
+        var etiqueta = new Label { Text = texto, TextColor = Colors.White, FontSize = 24, FontAttributes = FontAttributes.Bold };
+        var cartel = new Border
+        {
+            BackgroundColor = Color.FromArgb("#1E5B6E"),
+            StrokeThickness = 0,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 22 },
+            Padding = new Thickness(18, 8),
+            Margin = 6,
+            Scale = 0.3,
+            Content = etiqueta
+        };
+        _jugadores[clave] = etiqueta;
+        FlexLayout.SetShrink(cartel, 0); // Que no recorte los nombres
+        JugadoresPanel.Children.Add(cartel);
+        JugadoresLabel.Text = $"Jugadores: {_jugadores.Count}";
+        _ = cartel.ScaleToAsync(1, 450, Easing.SpringOut);
+    }
+
+    private async Task AbrirSalaEsperaAsync()
+    {
+        BtnJugar.Text = _bolasSalidas.Count == 0 ? "¡A JUGAR!" : "VOLVER";
+        EnlaceLabel.Text = $"dpg210.github.io/bingo/?sala={_idSala}";
+        QRModal.IsVisible = true;
+        await GenerarCodigoQR();
     }
 
     private void IniciarEscuchaAvisos()
@@ -261,9 +357,9 @@ public partial class MainPage : ContentPage
         _victoriaTcs = cerrada;
         VictoryOverlay.IsVisible = true;
         VictoryOverlay.Opacity = 0;
-        _confeti.Lanzar(premioLimpio == "BINGO" ? 260 : 110);
+        _confeti.Lanzar(premioLimpio == "BINGO" ? 260 : 110, NavidadCheck.IsChecked);
         _confetiTimer.Start();
-        Fanfarria.Sonar(premioLimpio == "BINGO");
+        Fanfarria.Sonar(premioLimpio == "BINGO", NavidadCheck.IsChecked);
         await VictoryOverlay.FadeTo(1, 500);
         _ = VictoryTitle.ScaleTo(1.2, 500).ContinueWith(t => MainThread.BeginInvokeOnMainThread(() => VictoryTitle.ScaleTo(1.0, 500)));
         await HablarAsync($"Felicidades {nick}!");
@@ -312,15 +408,15 @@ public partial class MainPage : ContentPage
 
     private async Task AnimarBolaAsync(int n)
     {
-        BolaBorder.CancelAnimations();
+        BolaConjunto.CancelAnimations();
         BolaBorder.BackgroundColor = ColoresBola.Para(n);
-        BolaBorder.TranslationX = -260;
-        BolaBorder.Rotation = -360;
-        BolaBorder.Scale = 0.6;
+        BolaConjunto.TranslationX = -260;
+        BolaConjunto.Rotation = -360;
+        BolaConjunto.Scale = 0.6;
         await Task.WhenAll(
-            BolaBorder.TranslateToAsync(0, 0, 650, Easing.CubicOut),
-            BolaBorder.RotateToAsync(0, 650, Easing.CubicOut),
-            BolaBorder.ScaleToAsync(1, 650, Easing.SpringOut));
+            BolaConjunto.TranslateToAsync(0, 0, 650, Easing.CubicOut),
+            BolaConjunto.RotateToAsync(0, 650, Easing.CubicOut),
+            BolaConjunto.ScaleToAsync(1, 650, Easing.SpringOut));
     }
 
     private void MarcarTablero(int n)
@@ -384,7 +480,8 @@ public partial class MainPage : ContentPage
                     {
                         ronda = _ronda,
                         bolas = _bolasSalidas.ToArray(),
-                        linea = !_lineaHabilitada
+                        linea = !_lineaHabilitada,
+                        tema = NavidadCheck.IsChecked ? "navidad" : ""
                     });
 
                     if (NotificationLabel.Text == TextoSinConexion)
@@ -470,10 +567,10 @@ public partial class MainPage : ContentPage
     {
         string url = $"https://dpg210.github.io/bingo/?sala={_idSala}";
         byte[] imageBytes = await Task.Run(() => {
-            var qr = QRCodeGenerator.CreateQrCode(url, ECCLevel.L);
-            using var surface = SKSurface.Create(new SKImageInfo(300, 300));
+            var qr = QRCodeGenerator.CreateQrCode(url, ECCLevel.Q);
+            using var surface = SKSurface.Create(new SKImageInfo(600, 600));
             surface.Canvas.Clear(SKColors.White);
-            surface.Canvas.Render(qr, 300, 300, SKColors.White, SKColors.Black);
+            surface.Canvas.Render(qr, 600, 600, SKColors.White, SKColors.Black);
             using var img = surface.Snapshot();
             return img.Encode(SKEncodedImageFormat.Png, 100).ToArray();
         });
@@ -492,8 +589,14 @@ public partial class MainPage : ContentPage
         _timer.Stop();
     }
 
-    private void OnCloseQRClicked(object sender, EventArgs e) => QRModal.IsVisible = false;
-    private async void OnGenerateQRClicked(object sender, EventArgs e) { await GenerarCodigoQR(); QRModal.IsVisible = true; }
+    private void OnCloseQRClicked(object sender, EventArgs e)
+    {
+        QRModal.IsVisible = false;
+        if (_bolasSalidas.Count == 0)
+            OnStartClicked(sender, e);
+    }
+
+    private async void OnGenerateQRClicked(object sender, EventArgs e) => await AbrirSalaEsperaAsync();
     private void SetVel1(object sender, EventArgs e) { _timer.Interval = TimeSpan.FromSeconds(4); ActualizarEstiloBotonesVelocidad((Button)sender); }
     private void SetVel1_5(object sender, EventArgs e) { _timer.Interval = TimeSpan.FromSeconds(2.6); ActualizarEstiloBotonesVelocidad((Button)sender); }
     private void SetVel2(object sender, EventArgs e) { _timer.Interval = TimeSpan.FromSeconds(2); ActualizarEstiloBotonesVelocidad((Button)sender); }
