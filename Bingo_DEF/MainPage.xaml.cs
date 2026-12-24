@@ -25,7 +25,7 @@ public partial class MainPage : ContentPage
     private const string TextoSinConexion = "⚠️ Sin conexión: los móviles no reciben las bolas. Reintentando...";
 
     // Avisos pendientes de validar: se atienden de uno en uno, por orden de llegada
-    private readonly Queue<(string Clave, string Nick, string Premio, JToken? Cartones)> _avisosPendientes = new();
+    private readonly Queue<(string Clave, string Nick, string Emoji, string Premio, JToken? Cartones)> _avisosPendientes = new();
     private readonly SemaphoreSlim _turnoDialogo = new(1, 1);
     private TaskCompletionSource<bool>? _victoriaTcs;
     private bool _procesandoAvisos;
@@ -47,7 +47,19 @@ public partial class MainPage : ContentPage
 
     // Sala de espera: un cartelito por jugador
     private IDisposable? _escuchaJugadores;
-    private readonly Dictionary<string, Label> _jugadores = new();
+    private readonly Dictionary<string, Jugador> _jugadores = new();
+
+    private sealed class Jugador
+    {
+        public required Label Etiqueta { get; init; }
+        public string Nick = string.Empty;
+        public string Emoji = string.Empty;
+        public string? Ronda;
+        public JToken? Cartones;
+    }
+
+    private readonly Marcador _marcador = new(Path.Combine(FileSystem.AppDataDirectory, "marcador.json"));
+    private readonly HashSet<string> _bingoAnunciado = new(); // A quién ya se le anunció "le falta 1" en esta ronda
 
     private readonly FirebaseClient _fb = new FirebaseClient("https://bingov3-1ec3a-default-rtdb.europe-west1.firebasedatabase.app/");
 
@@ -150,7 +162,7 @@ public partial class MainPage : ContentPage
         Fondo1.Color = Color.FromArgb(navidad ? "#2B0710" : "#06131A");
         Fondo2.Color = Color.FromArgb(navidad ? "#6B1420" : "#0B3948");
         Fondo3.Color = Color.FromArgb(navidad ? "#0F4A2C" : "#173F52");
-        TableroTitulo.Text = navidad ? "🎄 TABLERO GENERAL 🎄" : "TABLERO GENERAL";
+        ActualizarTension();
         BolaEnganche.IsVisible = navidad;
         NieveView.IsVisible = navidad;
         if (navidad) _nieveTimer.Start();
@@ -171,7 +183,9 @@ public partial class MainPage : ContentPage
                 var clave = notif.Key;
                 var nick = notif.Object["nick"]?.ToString() ?? "Alguien";
                 var emoji = notif.Object["emoji"]?.ToString() ?? "🙂";
-                MainThread.BeginInvokeOnMainThread(() => MostrarJugador(clave, nick, emoji));
+                var ronda = notif.Object["ronda"]?.ToString();
+                var cartones = LeerJson(notif.Object["cartones"]?.ToString());
+                MainThread.BeginInvokeOnMainThread(() => MostrarJugador(clave, nick, emoji, ronda, cartones));
             }, _ => MainThread.BeginInvokeOnMainThread(async () =>
             {
                 await Task.Delay(3000);
@@ -179,14 +193,25 @@ public partial class MainPage : ContentPage
             }));
     }
 
-    private void MostrarJugador(string clave, string nick, string emoji)
+    private static JToken? LeerJson(string? texto)
+    {
+        try { return string.IsNullOrEmpty(texto) ? null : JToken.Parse(texto); }
+        catch { return null; }
+    }
+
+    private void MostrarJugador(string clave, string nick, string emoji, string? ronda, JToken? cartones)
     {
         if (nick.Length > 14) nick = nick[..14] + "…";
         string texto = $"{emoji} {nick}";
 
         if (_jugadores.TryGetValue(clave, out var existente))
         {
-            existente.Text = texto;
+            existente.Etiqueta.Text = texto;
+            existente.Nick = nick;
+            existente.Emoji = emoji;
+            existente.Ronda = ronda;
+            existente.Cartones = cartones;
+            ActualizarTension();
             return;
         }
 
@@ -201,11 +226,123 @@ public partial class MainPage : ContentPage
             Scale = 0.3,
             Content = etiqueta
         };
-        _jugadores[clave] = etiqueta;
+        _jugadores[clave] = new Jugador { Etiqueta = etiqueta, Nick = nick, Emoji = emoji, Ronda = ronda, Cartones = cartones };
+        ActualizarTension();
         FlexLayout.SetShrink(cartel, 0); // Que no recorte los nombres
         JugadoresPanel.Children.Add(cartel);
         JugadoresLabel.Text = $"Jugadores: {_jugadores.Count}";
         _ = cartel.ScaleToAsync(1, 450, Easing.SpringOut);
+    }
+
+    // Jugadores a los que les falta un número (o ninguno, pero aún no han cantado)
+    private List<KeyValuePair<string, Jugador>> JugadoresApunto(string premio) => _jugadores
+        .Where(j => j.Value.Ronda == _ronda.ToString())
+        .Where(j =>
+        {
+            var r = ComprobadorPremio.Comprobar(premio, j.Value.Cartones, _bolasSalidas);
+            return r.Correcto != null && r.Faltan.Length <= 1;
+        })
+        .ToList();
+
+    /// <returns>Quienes acaban de quedarse a un número del bingo.</returns>
+    private List<string> ActualizarTension()
+    {
+        var bingo = JugadoresApunto("BINGO");
+        var linea = bingo.Count == 0 && _lineaHabilitada ? JugadoresApunto("LÍNEA") : new();
+        var apunto = bingo.Count > 0 ? bingo : linea;
+
+        string titulo = apunto.Count == 0
+            ? (NavidadCheck.IsChecked ? "🎄 TABLERO GENERAL 🎄" : "TABLERO GENERAL")
+            : $"😱 A 1 {(bingo.Count > 0 ? "DEL BINGO" : "DE LA LÍNEA")}: {string.Join(", ", apunto.Select(j => $"{j.Value.Emoji} {j.Value.Nick}"))}";
+
+        if (TableroTitulo.Text != titulo)
+        {
+            TableroTitulo.Text = titulo;
+            TableroTitulo.TextColor = Color.FromArgb(apunto.Count > 0 ? "#FFD700" : "#F3F7FA");
+            if (apunto.Count > 0)
+            {
+                TableroTitulo.Scale = 0.8;
+                _ = TableroTitulo.ScaleToAsync(1, 400, Easing.SpringOut);
+            }
+        }
+
+        return bingo.Where(j => !_bingoAnunciado.Contains(j.Key)).Select(j => j.Key).ToList();
+    }
+
+    private async Task AnunciarTensionAsync(List<string> claves)
+    {
+        foreach (var clave in claves) _bingoAnunciado.Add(clave);
+        var nicks = claves.Select(c => _jugadores[c].Nick).ToList();
+        Fanfarria.Redoble();
+        await Task.Delay(900);
+
+        if (!_procesandoAvisos)
+            await HablarAsync(nicks.Count == 1
+                ? $"¡Atención! A {nicks[0]} le falta uno para el bingo"
+                : $"¡Atención! A {string.Join(" y a ", nicks)} les falta uno para el bingo");
+    }
+
+    private void OnMarcadorClicked(object? sender, EventArgs e)
+    {
+        PintarMarcador();
+        MarcadorOverlay.IsVisible = true;
+    }
+
+    private void OnCerrarMarcadorClicked(object? sender, EventArgs e) => MarcadorOverlay.IsVisible = false;
+
+    private async void OnBorrarMarcadorClicked(object? sender, EventArgs e)
+    {
+        if (!_turnoDialogo.Wait(0)) return; // Ya hay otro diálogo abierto
+
+        try
+        {
+            if (await MostrarValidacionPersonalizada("¿Borrar todos los premios de la noche?"))
+            {
+                _marcador.Borrar();
+                PintarMarcador();
+            }
+        }
+        finally { _turnoDialogo.Release(); }
+    }
+
+    private void PintarMarcador()
+    {
+        MarcadorPanel.Children.Clear();
+        var lista = _marcador.Clasificacion;
+
+        if (lista.Count == 0)
+            MarcadorPanel.Children.Add(new Label
+            {
+                Text = "Todavía no ha ganado nadie. ¡A por la primera línea!",
+                TextColor = Colors.White, FontSize = 22, HorizontalOptions = LayoutOptions.Center, Margin = 30
+            });
+
+        foreach (var p in lista)
+        {
+            int puesto = 1 + lista.Count(x => x.Puntos > p.Puntos); // Los empates comparten medalla
+            string medalla = puesto switch { 1 => "🥇", 2 => "🥈", 3 => "🥉", _ => $"{puesto}." };
+
+            var fila = new Grid { ColumnDefinitions = { new(60), new(GridLength.Star), new(GridLength.Auto), new(130) }, ColumnSpacing = 14 };
+            void Poner(string texto, int columna, Color color, LayoutOptions lado) => fila.Add(new Label
+            {
+                Text = texto, TextColor = color, FontSize = puesto == 1 ? 30 : 24, FontAttributes = FontAttributes.Bold,
+                HorizontalOptions = lado, VerticalOptions = LayoutOptions.Center
+            }, columna);
+
+            Poner(medalla, 0, Colors.White, LayoutOptions.Center);
+            Poner($"{p.Emoji} {p.Nick}", 1, Colors.White, LayoutOptions.Start);
+            Poner($"👑 {p.Bingos}   ⭐ {p.Lineas}", 2, Color.FromArgb("#A7D8E8"), LayoutOptions.End);
+            Poner($"{p.Puntos} pt", 3, Color.FromArgb("#FFD700"), LayoutOptions.End);
+
+            MarcadorPanel.Children.Add(new Border
+            {
+                BackgroundColor = Color.FromArgb(puesto == 1 ? "#5A4A10" : "#17303D"),
+                StrokeThickness = 0,
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 },
+                Padding = new Thickness(18, 10),
+                Content = fila
+            });
+        }
     }
 
     private async Task AbrirSalaEsperaAsync()
@@ -229,13 +366,14 @@ public partial class MainPage : ContentPage
                    var ronda = notif.Object["ronda"]?.ToString();
                    var cartones = notif.Object["cartones"];
                    var nick = notif.Object["jugador"]?.ToString() ?? "Alguien";
+                   var emoji = notif.Object["emoji"]?.ToString() ?? "🙂";
                    var premioRaw = notif.Object["tipo"]?.ToString() ?? "Premio";
                    var premio = premioRaw.ToUpper().Trim();
 
                    MainThread.BeginInvokeOnMainThread(() => {
                        if (!_avisosVistos.Add(clave)) return;
                        if (ronda != null && ronda != _ronda.ToString()) return; // Aviso de una partida anterior
-                       _avisosPendientes.Enqueue((clave, nick, premio, cartones));
+                       _avisosPendientes.Enqueue((clave, nick, emoji, premio, cartones));
                        _ = ProcesarAvisosAsync();
                    });
                }
@@ -259,7 +397,7 @@ public partial class MainPage : ContentPage
         {
             while (_avisosPendientes.TryDequeue(out var aviso))
             {
-                var (clave, nick, premio, cartones) = aviso;
+                var (clave, nick, emoji, premio, cartones) = aviso;
                 NotificationLabel.Text = $"📢 {nick.ToUpper()} CANTA {premio} 📢";
                 await HablarAsync($"Atención, {nick} ha cantado {premio}");
 
@@ -273,6 +411,7 @@ public partial class MainPage : ContentPage
 
                 if (aceptado)
                 {
+                    _marcador.Sumar(nick, emoji, premio == "BINGO");
                     if (premio == "LÍNEA")
                         DeshabilitarLinea();
 
@@ -339,6 +478,7 @@ public partial class MainPage : ContentPage
             btnLinea.Opacity = 0.45;
         }
 
+        ActualizarTension();
         _ = PublicarPartidaAsync();
     }
 
@@ -440,6 +580,7 @@ public partial class MainPage : ContentPage
     private async void SacarBola()
     {
         if (_bombo.Count == 0) return;
+        int ronda = _ronda;
         int n = _bombo[_rnd.Next(_bombo.Count)];
         _bombo.Remove(n);
         _contadorBolas++;
@@ -453,12 +594,18 @@ public partial class MainPage : ContentPage
         MarcarTablero(n);
         ActualizarHistorial(n);
 
+        var nuevosApunto = ActualizarTension();
         _ = PublicarPartidaAsync();
 
         // En x1.5 y x2 la frase se lee pero no se dice: la voz se quedaría atrás
         bool decirFrase = FrasesCheck.IsChecked && frase.Length > 0 && _timer.Interval >= TimeSpan.FromSeconds(4);
         if (VoicePicker.SelectedItem is Locale voz)
             await HablarAsync(decirFrase ? $"{n}. {frase}" : n.ToString(), new SpeechOptions { Locale = voz });
+
+        // Tras hablar puede haber cambiado la partida
+        nuevosApunto.RemoveAll(c => _bingoAnunciado.Contains(c));
+        if (nuevosApunto.Count > 0 && ronda == _ronda && !_procesandoAvisos)
+            await AnunciarTensionAsync(nuevosApunto);
     }
 
     // Envía el estado completo a los móviles y reintenta si falla la red
@@ -545,6 +692,8 @@ public partial class MainPage : ContentPage
         _ronda++; // Misma sala: los móviles cambian de cartones sin volver a escanear el QR
         _bolasSalidas.Clear();
         _lineaHabilitada = true;
+        _bingoAnunciado.Clear();
+        ActualizarTension();
         LineaStatusLabel.IsVisible = false;
         LineaStatusLabel.Text = string.Empty;
 

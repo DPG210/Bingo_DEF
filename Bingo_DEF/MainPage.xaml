@@ -114,7 +114,7 @@
                             <Shadow Brush="#000000" Offset="0,12" Radius="22" Opacity="0.35" />
                         </Border.Shadow>
                         <VerticalStackLayout Spacing="15">
-                            <Label x:Name="TableroTitulo" Text="TABLERO GENERAL" TextColor="#F3F7FA" FontSize="22" HorizontalOptions="Center" FontAttributes="Bold"/>
+                            <Label x:Name="TableroTitulo" LineBreakMode="TailTruncation" MaxLines="1" Text="TABLERO GENERAL" TextColor="#F3F7FA" FontSize="22" HorizontalOptions="Center" FontAttributes="Bold"/>
                             <Grid x:Name="BingoBoardGrid" RowDefinitions="*,*,*,*,*,*,*,*,*" ColumnDefinitions="*,*,*,*,*,*,*,*,*,*" ColumnSpacing="6" RowSpacing="6" HeightRequest="450" />
                         </VerticalStackLayout>
                     </Border>
@@ -132,9 +132,10 @@
                         <Border.Shadow>
                             <Shadow Brush="#000000" Offset="0,8" Radius="14" Opacity="0.25" />
                         </Border.Shadow>
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
                             <HorizontalStackLayout x:Name="BallHistoryContainer" Spacing="15" HorizontalOptions="Center" VerticalOptions="Center"/>
-                            <Button Grid.Column="1" Text="GENERAR QR" Clicked="OnGenerateQRClicked" BackgroundColor="#C648FF" FontAttributes="Bold" CornerRadius="14" HeightRequest="46" VerticalOptions="Center"/>
+                            <Button Grid.Column="1" Text="MARCADOR" Clicked="OnMarcadorClicked" BackgroundColor="#FFD700" TextColor="#06131A" FontAttributes="Bold" CornerRadius="14" HeightRequest="46" VerticalOptions="Center"/>
+                            <Button Grid.Column="2" Text="GENERAR QR" Clicked="OnGenerateQRClicked" BackgroundColor="#C648FF" FontAttributes="Bold" CornerRadius="14" HeightRequest="46" VerticalOptions="Center"/>
                         </Grid>
                     </Border>
 
@@ -199,6 +200,20 @@
                     </VerticalStackLayout>
                 </StackLayout>
             </ScrollView>
+        </Grid>
+
+        <Grid x:Name="MarcadorOverlay" IsVisible="False" BackgroundColor="#F0081A22">
+            <VerticalStackLayout HorizontalOptions="Center" VerticalOptions="Center" Spacing="16" Padding="24" WidthRequest="760">
+                <Label Text="🏆 MARCADOR DE LA NOCHE" TextColor="#FFD700" FontSize="42" FontAttributes="Bold" HorizontalOptions="Center"/>
+                <Label Text="Bingo: 3 puntos · Línea: 1 punto" TextColor="#A7D8E8" FontSize="18" HorizontalOptions="Center"/>
+                <ScrollView MaximumHeightRequest="480">
+                    <VerticalStackLayout x:Name="MarcadorPanel" Spacing="8"/>
+                </ScrollView>
+                <HorizontalStackLayout Spacing="20" HorizontalOptions="Center">
+                    <Button Text="VOLVER AL JUEGO" Clicked="OnCerrarMarcadorClicked" BackgroundColor="#00D27B" TextColor="#06131A" FontAttributes="Bold" CornerRadius="14" HeightRequest="52" WidthRequest="240"/>
+                    <Button Text="PONER A CERO" Clicked="OnBorrarMarcadorClicked" BackgroundColor="#1E5B6E" TextColor="White" CornerRadius="14" HeightRequest="52" WidthRequest="180"/>
+                </HorizontalStackLayout>
+            </VerticalStackLayout>
         </Grid>
 
         <Grid x:Name="ValidationOverlay" IsVisible="False" BackgroundColor="Transparent">

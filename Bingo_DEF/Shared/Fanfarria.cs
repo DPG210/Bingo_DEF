@@ -7,13 +7,17 @@ public static class Fanfarria
     private static Windows.Media.Playback.MediaPlayer? _reproductor;
 #endif
 
-    public static void Sonar(bool bingo, bool navidad)
+    public static void Sonar(bool bingo, bool navidad) => Reproducir(CrearWav(bingo, navidad));
+
+    public static void Redoble() => Reproducir(CrearRedoble());
+
+    private static void Reproducir(byte[] sonido)
     {
 #if WINDOWS
         try
         {
             _reproductor ??= new Windows.Media.Playback.MediaPlayer { Volume = 0.6 };
-            var wav = new MemoryStream(CrearWav(bingo, navidad));
+            var wav = new MemoryStream(sonido);
             _reproductor.Source = Windows.Media.Core.MediaSource.CreateFromStream(wav.AsRandomAccessStream(), "audio/wav");
             _reproductor.Play();
         }
@@ -21,9 +25,25 @@ public static class Fanfarria
 #endif
     }
 
+    private const int frecuencia = 22050;
+
+    // Golpes de tambor cada vez más fuertes
+    private static byte[] CrearRedoble()
+    {
+        var muestras = new List<short>();
+        const int golpes = 22;
+        for (int g = 0; g < golpes; g++)
+        {
+            int total = frecuencia / 24;
+            double fuerza = 0.25 + 0.75 * g / golpes;
+            for (int i = 0; i < total; i++)
+                muestras.Add((short)((Random.Shared.NextDouble() * 2 - 1) * Math.Exp(-6.0 * i / total) * fuerza * 0.6 * short.MaxValue));
+        }
+        return Empaquetar(muestras);
+    }
+
     public static byte[] CrearWav(bool bingo, bool navidad = false)
     {
-        const int frecuencia = 22050;
         (double Hz, double Seg)[] notas = navidad
             // Jingle Bells; en la línea suena solo el principio
             ? [(659, .2), (659, .2), (659, .4), (659, .2), (659, .2), (659, .4),
@@ -45,6 +65,11 @@ public static class Fanfarria
             }
         }
 
+        return Empaquetar(muestras);
+    }
+
+    private static byte[] Empaquetar(List<short> muestras)
+    {
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
         int bytes = muestras.Count * 2;

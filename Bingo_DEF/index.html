@@ -567,7 +567,11 @@
             });
         }
 
-        // Aparece en la sala de espera de la tele
+        function numerosDeCartones() {
+            return misCartones.map(m => m.map(fila => fila.filter(Boolean).map(celda => celda.v)));
+        }
+
+        // La tele lo usa para la sala de espera y para saber a quién le falta un número
         function registrarJugador() {
             const idKey = `bingo_id_${sala}`;
             let id = localStorage.getItem(idKey);
@@ -576,7 +580,12 @@
                 localStorage.setItem(idKey, id);
             }
             localStorage.setItem(`bingo_emoji_${sala}`, miEmoji);
-            db.ref(`Salas/${sala}/Jugadores/${id}`).set({ nick: miNick, emoji: miEmoji });
+            db.ref(`Salas/${sala}/Jugadores/${id}`).set({
+                nick: miNick,
+                emoji: miEmoji,
+                ronda: ronda,
+                cartones: misCartones.length ? JSON.stringify(numerosDeCartones()) : null
+            });
         }
 
         function crearNieve() {
@@ -758,6 +767,7 @@
                 cont.appendChild(wrapper);
                 render(matrix, grid, key);
             }
+            registrarJugador();
         }
 
         function getColumnForNumber(n) {
@@ -902,10 +912,11 @@
             }
             const aviso = db.ref(`Salas/${sala}/Avisos`).push({
                 jugador: miNick,
+                emoji: miEmoji,
                 tipo: tipo,
                 t: Date.now(),
                 ronda: ronda,
-                cartones: misCartones.map(m => m.map(fila => fila.filter(Boolean).map(celda => celda.v)))
+                cartones: numerosDeCartones()
             });
             mostrarRespuesta(`📢 ${tipo}: comprobando... ¡mira la tele!`);
             esperarRespuesta(tipo, aviso.key);
