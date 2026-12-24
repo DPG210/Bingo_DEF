@@ -245,6 +245,11 @@
             font-weight: bold;
         }
 
+        .elegir-cartones { background: #1e5b6e; }
+        .elegir-cartones p { margin: 4px 0 12px; font-size: 1.15rem; }
+        .elegir-cartones .btn + .btn { margin-top: 10px; }
+        .elegir-cartones .btn-linea { margin-bottom: 0; }
+
         .bola-nueva { animation: bola-nueva .5s ease-out; }
         @keyframes bola-nueva {
             from { transform: translateX(-120px) rotate(-360deg) scale(.5); opacity: 0; }
@@ -362,7 +367,12 @@
     </div>
 
     <div id="game-screen">
-        <div id="aviso-ronda" class="aviso-ronda hidden" role="status">¡Partida nueva! Ya tienes cartones nuevos.</div>
+        <div id="aviso-ronda" class="aviso-ronda elegir-cartones hidden" role="status">
+            <p>¡Partida nueva! ¿Qué cartones quieres?</p>
+            <button class="btn btn-linea" onclick="mantenerCartones()">MANTENER LOS MÍOS</button>
+            <button class="btn btn-bingo" onclick="cartonesAlAzar()">OTROS AL AZAR</button>
+            <button class="btn btn-secondary" onclick="elegirCartones()">ELEGIR CUÁNTOS Y FAVORITOS</button>
+        </div>
         <div id="respuesta" class="aviso-ronda respuesta hidden" role="status"></div>
         <div style="display:flex; gap:10px; max-width:500px; margin:auto; margin-bottom:10px;">
             <button id="BtnLinea" class="btn btn-linea" onclick="cantar('LÍNEA')">LÍNEA</button>
@@ -418,6 +428,7 @@
         let hayTele = false;
         let misCartones = [];
         let ultimaBola = null;
+        let cambiandoCartones = false;
         const EMOJIS = ['🎅', '🤶', '🦌', '⛄', '🦄', '🐶', '🐱', '🦁', '👑', '🍀'];
         let miEmoji = localStorage.getItem(`bingo_emoji_${sala}`) || EMOJIS[Math.floor(Math.random() * EMOJIS.length)];
         const esperando = new Map(); // premio cantado -> función que deja de esperar la respuesta
@@ -543,26 +554,50 @@
                 `<span class="${salidas.has(i + 1) ? 'salida' : ''}">${i + 1}</span>`).join('');
         }
 
+        const claveCarton = (cantidad, firma, numero) => `bingo_v3_${sala}_r${ronda}_${cantidad}_${firma}_${numero}`;
+        const firmaFavoritos = lista => lista.map(f => `${f.numero}-${f.cartons.join('')}`).join('_') || 'sin-favoritos';
+
+        function borrarCartones(sirve = () => false) {
+            Object.keys(localStorage)
+                .filter(k => k.startsWith(`bingo_v3_${sala}_`) && !sirve(k))
+                .forEach(k => localStorage.removeItem(k));
+        }
+
         function cambiarRonda(nueva) {
-            const habiaRonda = localStorage.getItem(rondaKey) !== null;
+            const otraPartida = ronda !== nueva;
             ronda = nueva;
             localStorage.setItem(rondaKey, nueva);
+            borrarCartones(k => k.startsWith(`bingo_v3_${sala}_r${nueva}_`));
 
-            // Los cartones de la partida anterior ya no sirven
-            Object.keys(localStorage)
-                .filter(k => k.startsWith(`bingo_v3_${sala}_`) && !k.startsWith(`bingo_v3_${sala}_r${nueva}_`))
-                .forEach(k => localStorage.removeItem(k));
+            if (!otraPartida || document.getElementById('game-screen').style.display !== 'block') return;
 
-            if (document.getElementById('game-screen').style.display !== 'block') return;
+            // De entrada se mantienen los mismos cartones, sin marcas. El aviso deja cambiarlos
+            misCartones.forEach((carton, i) => {
+                carton.forEach(fila => fila.forEach(celda => { if (celda) celda.m = false; }));
+                localStorage.setItem(claveCarton(numCartones, firmaFavoritos(favoritos), i + 1), JSON.stringify(carton));
+            });
             init(numCartones, favoritos);
             [...esperando.values()].forEach(terminar => terminar());
             document.getElementById('respuesta').classList.add('hidden');
+            document.getElementById('aviso-ronda').classList.remove('hidden');
+            window.scrollTo(0, 0);
+        }
 
-            if (habiaRonda) {
-                const aviso = document.getElementById('aviso-ronda');
-                aviso.classList.remove('hidden');
-                setTimeout(() => aviso.classList.add('hidden'), 6000);
-            }
+        function mantenerCartones() {
+            document.getElementById('aviso-ronda').classList.add('hidden');
+        }
+
+        function cartonesAlAzar() {
+            mantenerCartones();
+            borrarCartones();
+            init(numCartones, favoritos);
+        }
+
+        function elegirCartones() {
+            mantenerCartones();
+            cambiandoCartones = true;
+            mostrarConfiguracion();
+            cargarConfiguracionGuardada();
         }
 
         function restaurarPartidaGuardada() {
@@ -709,6 +744,8 @@
             if (!numCartones) return alert("Elige cuántos cartones quieres");
 
             favoritos = recolectarFavoritos(true);
+            if (cambiandoCartones) borrarCartones();
+            cambiandoCartones = false;
             guardarSetupGuardado(numCartones, favoritos);
             guardarEstadoPartida(true);
             mostrarJuego();
@@ -761,9 +798,7 @@
             cont.innerHTML = '';
             misCartones = [];
 
-            const signature = favoritosConfig
-                .map(f => `${f.numero}-${f.cartons.join('')}`)
-                .join('_') || 'sin-favoritos';
+            const signature = firmaFavoritos(favoritosConfig);
 
             for (let i = 0; i < cantidad; i++) {
                 const cartonIndex = i + 1;
@@ -771,7 +806,7 @@
                     .filter(f => f.cartons.includes(cartonIndex))
                     .map(f => f.numero);
 
-                const key = `bingo_v3_${sala}_r${ronda}_${cantidad}_${signature}_${cartonIndex}`;
+                const key = claveCarton(cantidad, signature, cartonIndex);
                 let matrix = JSON.parse(localStorage.getItem(key));
 
                 if (matrix) {
@@ -957,6 +992,7 @@
             document.body.classList.toggle('navidad', partida.tema === 'navidad');
             aplicarEstadoLinea();
             mostrarBolas(partida.bolas || []);
+            if ((partida.bolas || []).length) mantenerCartones(); // Ya ha empezado: se queda con los que tiene
         });
 
         (function iniciarAplicacion() {

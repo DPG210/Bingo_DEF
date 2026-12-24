@@ -71,6 +71,9 @@ public partial class MainPage : ContentPage
     private bool _enviandoTele;
     private readonly IDispatcherTimer _teleTimer;
     private bool _cerrada;
+    private bool _cantando;
+    private bool _bolaPendiente;
+    private int _siguiente; // Se elige antes para tener la voz preparada
 #if ANDROID
     private PantallaTele? _pantallaTele;
     private readonly string _codigoPantalla = Random.Shared.Next(1000, 10000).ToString();
@@ -96,7 +99,11 @@ public partial class MainPage : ContentPage
         _teleTimer.Tick += (s, e) => _ = ActualizarTeleAsync();
         _timer = Dispatcher.CreateTimer();
         _timer.Interval = TimeSpan.FromSeconds(4);
-        _timer.Tick += (s, e) => SacarBola();
+        _timer.Tick += (s, e) =>
+        {
+            if (_cantando) _bolaPendiente = true; // Espera a que acabe la voz
+            else SacarBola();
+        };
 
         ConfetiView.Drawable = _confeti;
         _confetiTimer = Dispatcher.CreateTimer();
@@ -122,6 +129,12 @@ public partial class MainPage : ContentPage
         var hoy = DateTime.Today;
         NavidadCheck.IsChecked = hoy.Month == 12 || (hoy.Month == 1 && hoy.Day <= 6);
 
+#if ANDROID
+        // Con cada animación Android vuelve a dibujar las sombras, y eso cortaba la voz
+        foreach (var elemento in this.GetVisualTreeDescendants().OfType<VisualElement>())
+            elemento.Shadow = null!;
+#endif
+
         BuildBoard();
         RestaurarPantalla();
         _ = CargarVoces();
@@ -136,6 +149,7 @@ public partial class MainPage : ContentPage
         BarraPestanas.IsVisible = esMovil;
         BtnElegirCartones.IsVisible = esMovil;
         if (esMovil) CargarCartones();
+        ActualizarNieve();
 
         SizeChanged += (_, _) => AplicarLayoutResponsive();
         Loaded += (_, _) =>
@@ -425,7 +439,16 @@ public partial class MainPage : ContentPage
         MainScroll.IsVisible = !cartones;
         BtnMando.BackgroundColor = Color.FromArgb(cartones ? "#1E5B6E" : "#C648FF");
         BtnCartones.BackgroundColor = Color.FromArgb(cartones ? "#C648FF" : "#1E5B6E");
-        NieveView.IsVisible = NavidadCheck.IsChecked && !cartones; // La web ya tiene su nieve
+        ActualizarNieve();
+    }
+
+    // En el móvil solo nieva hasta la primera bola: durante el juego gasta mucho y molesta a la voz
+    private void ActualizarNieve()
+    {
+        bool nieva = NavidadCheck.IsChecked && !CartonesWeb.IsVisible && !(BarraPestanas.IsVisible && _contadorBolas > 0);
+        NieveView.IsVisible = nieva;
+        if (nieva) _nieveTimer.Start();
+        else _nieveTimer.Stop();
     }
 
     private void OnMandoClicked(object? sender, EventArgs e) => MostrarPestana(false);
@@ -458,9 +481,7 @@ public partial class MainPage : ContentPage
         Fondo3.Color = Color.FromArgb(navidad ? "#0F4A2C" : "#173F52");
         ActualizarTension();
         BolaEnganche.IsVisible = navidad;
-        NieveView.IsVisible = navidad && !CartonesWeb.IsVisible;
-        if (navidad) _nieveTimer.Start();
-        else _nieveTimer.Stop();
+        ActualizarNieve();
 
         _ = PublicarPartidaAsync();
     }
@@ -567,8 +588,7 @@ public partial class MainPage : ContentPage
     {
         foreach (var clave in claves) _bingoAnunciado.Add(clave);
         var nicks = claves.Select(c => _jugadores[c].Nick).ToList();
-        Fanfarria.Redoble();
-        await Task.Delay(900);
+        await Fanfarria.Redoble();
 
         if (!_procesandoAvisos)
             await HablarAsync(nicks.Count == 1
@@ -752,6 +772,9 @@ public partial class MainPage : ContentPage
     {
         try
         {
+#if ANDROID
+            if (await Voz.HablarAsync(texto)) return;
+#endif
             await TextToSpeech.Default.SpeakAsync(texto, opciones);
         }
         catch { } // Sin voz se puede seguir jugando
@@ -783,7 +806,9 @@ public partial class MainPage : ContentPage
         VictoryMessage.Text = $"¡{nick.ToUpper()} ha ganado {(premioLimpio == "BINGO" ? "el BINGO" : "la LÍNEA")}!";
         VictoryEmoji.Text = premioLimpio == "BINGO" ? "👑" : "⭐";
 
+        // Tras el bingo, seguir jugando es otra partida, con cartones a elegir
         BtnNuevaPartida.IsVisible = (premioLimpio == "BINGO");
+        BtnSeguirPartida.Text = premioLimpio == "BINGO" ? "MISMAS BOLAS" : "SEGUIR JUGANDO";
         BtnSeguirPartida.WidthRequest = (premioLimpio, _isCompactLayout) switch
         {
             ("BINGO", true) => 145,
@@ -807,9 +832,10 @@ public partial class MainPage : ContentPage
         VictoryOverlay.Opacity = 0;
         _confeti.Lanzar(premioLimpio == "BINGO" ? 260 : 110, NavidadCheck.IsChecked);
         _confetiTimer.Start();
-        Fanfarria.Sonar(premioLimpio == "BINGO", NavidadCheck.IsChecked);
+        var musica = Fanfarria.Sonar(premioLimpio == "BINGO", NavidadCheck.IsChecked);
         await VictoryOverlay.FadeTo(1, 500);
         _ = VictoryTitle.ScaleTo(1.2, 500).ContinueWith(t => MainThread.BeginInvokeOnMainThread(() => VictoryTitle.ScaleTo(1.0, 500)));
+        await musica;
         await HablarAsync($"Felicidades {nick}!");
         await cerrada.Task; // El siguiente aviso espera a que se cierre esta pantalla
     }
@@ -878,12 +904,14 @@ public partial class MainPage : ContentPage
             b.BackgroundColor = Color.FromArgb("#FFD700");
             if (b.Content is Label l) l.TextColor = Colors.Black;
 
+#if !ANDROID
             b.Shadow = new Shadow
             {
                 Brush = new SolidColorBrush(Color.FromArgb("#FFD700")),
                 Radius = 15,
                 Opacity = 0.8f
             };
+#endif
 
             _ = b.ScaleTo(1.3, 300).ContinueWith(t => MainThread.BeginInvokeOnMainThread(() => b.ScaleTo(1.0, 300)));
         }
@@ -893,32 +921,64 @@ public partial class MainPage : ContentPage
     {
         if (_bombo.Count == 0) return;
         int ronda = _ronda;
-        int n = _bombo[_rnd.Next(_bombo.Count)];
+        int n = _bombo.Contains(_siguiente) ? _siguiente : ElegirBola();
         _bombo.Remove(n);
         _contadorBolas++;
         _bolasSalidas.Add(n);
+        _cantando = true;
+        _bolaPendiente = false;
 
         BallCounterLabel.Text = $"Bolas: {_contadorBolas}/90";
         CurrentNumberLabel.Text = n.ToString();
-        string frase = FrasesCantor.Para(n);
-        FraseLabel.Text = FrasesCheck.IsChecked ? frase : string.Empty;
+        FraseLabel.Text = FrasesCheck.IsChecked ? FrasesCantor.Para(n) : string.Empty;
         _ = AnimarBolaAsync(n);
         MarcarTablero(n);
         ActualizarHistorial(n);
+        ActualizarNieve();
 
         var nuevosApunto = ActualizarTension();
         _ = PublicarPartidaAsync();
 
-        // En x1.5 y x2 la frase se lee pero no se dice: la voz se quedaría atrás
-        bool decirFrase = FrasesCheck.IsChecked && frase.Length > 0 && _timer.Interval >= TimeSpan.FromSeconds(4);
-        // Sin voz elegida se usa la que tenga el dispositivo por defecto
-        var opciones = VoicePicker.SelectedItem is Locale voz ? new SpeechOptions { Locale = voz } : null;
-        await HablarAsync(decirFrase ? $"{n}. {frase}" : n.ToString(), opciones);
+        try
+        {
+            // Sin voz elegida se usa la que tenga el dispositivo por defecto
+            var opciones = VoicePicker.SelectedItem is Locale voz ? new SpeechOptions { Locale = voz } : null;
+            var hablar = HablarAsync(TextoBola(n), opciones);
+            PrepararSiguiente();
+            await hablar.WaitAsync(TimeSpan.FromSeconds(20)); // Si la voz se cuelga, el juego sigue
 
-        // Tras hablar puede haber cambiado la partida
-        nuevosApunto.RemoveAll(c => _bingoAnunciado.Contains(c));
-        if (nuevosApunto.Count > 0 && ronda == _ronda && !_procesandoAvisos)
-            await AnunciarTensionAsync(nuevosApunto);
+            // Tras hablar puede haber cambiado la partida
+            nuevosApunto.RemoveAll(c => _bingoAnunciado.Contains(c));
+            if (nuevosApunto.Count > 0 && ronda == _ronda && !_procesandoAvisos)
+                await AnunciarTensionAsync(nuevosApunto);
+        }
+        catch (TimeoutException) { }
+        finally { _cantando = false; }
+
+        if (!_bolaPendiente) return;
+        await Task.Delay(300);
+        if (!_bolaPendiente || !_timer.IsRunning || _cantando || ronda != _ronda) return;
+        _timer.Stop(); // Cuenta el intervalo desde esta bola
+        _timer.Start();
+        SacarBola();
+    }
+
+    private int ElegirBola() => _bombo[_rnd.Next(_bombo.Count)];
+
+    // En x1.5 y x2 la frase se lee pero no se dice: la voz se quedaría atrás
+    private string TextoBola(int n)
+    {
+        string frase = FrasesCantor.Para(n);
+        return FrasesCheck.IsChecked && frase.Length > 0 && _timer.Interval >= TimeSpan.FromSeconds(4) ? $"{n}. {frase}" : n.ToString();
+    }
+
+    private void PrepararSiguiente()
+    {
+        if (_bombo.Count == 0) return;
+        if (!_bombo.Contains(_siguiente)) _siguiente = ElegirBola();
+#if ANDROID
+        _ = Voz.PrepararAsync(TextoBola(_siguiente));
+#endif
     }
 
     // Envía el estado completo a los móviles y reintenta si falla la red
@@ -996,7 +1056,7 @@ public partial class MainPage : ContentPage
             if (!_turnoDialogo.Wait(0)) return; // Ya hay otro diálogo abierto
 
             bool confirmar;
-            try { confirmar = await MostrarValidacionPersonalizada("¿Empezar una partida nueva? Todos recibirán cartones nuevos."); }
+            try { confirmar = await MostrarValidacionPersonalizada("¿Empezar una partida nueva? Cada uno podrá mantener o cambiar sus cartones."); }
             finally { _turnoDialogo.Release(); }
             if (!confirmar) return;
         }
@@ -1004,6 +1064,7 @@ public partial class MainPage : ContentPage
         _timer.Stop();
         _avisosPendientes.Clear();
         _reanudarTrasAvisos = false;
+        _bolaPendiente = false;
         _ronda++; // Misma sala: los móviles cambian de cartones sin volver a escanear el QR
         _bolasSalidas.Clear();
         _lineaHabilitada = true;
@@ -1024,7 +1085,9 @@ public partial class MainPage : ContentPage
         BallHistoryContainer.Children.Clear();
 
         BuildBoard();
+        ActualizarNieve();
         _ = PublicarPartidaAsync();
+        if (BarraPestanas.IsVisible) MostrarPestana(true); // Quien lleva el mando también elige sus cartones
     }
 
     private string UrlSala => $"https://dpg210.github.io/bingo/?sala={_idSala}";
@@ -1079,7 +1142,34 @@ public partial class MainPage : ContentPage
 
     private async Task CargarVoces()
     {
-        // En Android el motor de voz puede tardar unos segundos en estar listo
+#if ANDROID
+        // Si la voz en español no está instalada (o aún se está instalando) se usa una de internet,
+        // y se cambia a la instalada en cuanto aparezca
+        VoicePicker.ItemDisplayBinding = null;
+        VoicePicker.SelectedIndexChanged += (s, e) =>
+        {
+            Voz.Elegir(VoicePicker.SelectedIndex);
+            PrepararSiguiente();
+        };
+
+        for (int intento = 0; intento < 60 && !_cerrada; intento++)
+        {
+            try
+            {
+                var instaladas = await Voz.CargarVocesAsync(soloInstaladas: true);
+                var nombres = instaladas.Count > 0 || VoicePicker.ItemsSource != null ? instaladas : await Voz.CargarVocesAsync(soloInstaladas: false);
+                if (nombres.Count > 0)
+                {
+                    VoicePicker.ItemsSource = nombres;
+                    VoicePicker.SelectedIndex = 0;
+                }
+                if (instaladas.Count > 0) return;
+            }
+            catch { }
+            await Task.Delay(intento < 4 ? 2000 : 10000);
+        }
+#else
+        // El motor de voz puede tardar unos segundos en estar listo
         for (int intento = 0; intento < 5; intento++)
         {
             try
@@ -1096,6 +1186,7 @@ public partial class MainPage : ContentPage
             catch { }
             await Task.Delay(2000);
         }
+#endif
     }
 
     private void ActualizarHistorial(int n)

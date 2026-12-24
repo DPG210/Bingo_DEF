@@ -5,15 +5,14 @@ public static class Fanfarria
 {
 #if WINDOWS
     private static Windows.Media.Playback.MediaPlayer? _reproductor;
-#elif ANDROID
-    private static Android.Media.MediaPlayer? _reproductor;
 #endif
 
-    public static void Sonar(bool bingo, bool navidad) => Reproducir(CrearWav(bingo, navidad));
+    /// <summary>Termina cuando acaba la música, para que la voz no suene encima.</summary>
+    public static Task Sonar(bool bingo, bool navidad) => Reproducir(CrearWav(bingo, navidad));
 
-    public static void Redoble() => Reproducir(CrearRedoble());
+    public static Task Redoble() => Reproducir(CrearRedoble());
 
-    private static void Reproducir(byte[] sonido)
+    private static async Task Reproducir(byte[] sonido)
     {
 #if WINDOWS
         try
@@ -22,18 +21,15 @@ public static class Fanfarria
             var wav = new MemoryStream(sonido);
             _reproductor.Source = Windows.Media.Core.MediaSource.CreateFromStream(wav.AsRandomAccessStream(), "audio/wav");
             _reproductor.Play();
+            await Task.Delay((sonido.Length - 44) * 1000 / (frecuencia * 2));
         }
         catch { } // Sin sonido se puede seguir jugando
 #elif ANDROID
         try
         {
-            var archivo = Path.Combine(FileSystem.CacheDirectory, "sonido.wav");
-            _reproductor?.Release();
-            File.WriteAllBytes(archivo, sonido);
-            _reproductor = new Android.Media.MediaPlayer();
-            _reproductor.SetDataSource(archivo);
-            _reproductor.Prepare();
-            _reproductor.Start();
+            var archivo = Path.Combine(FileSystem.CacheDirectory, $"sonido{sonido.Length}.wav");
+            await File.WriteAllBytesAsync(archivo, sonido);
+            await Voz.ReproducirAsync(archivo);
         }
         catch { } // Sin sonido se puede seguir jugando
 #endif
@@ -41,19 +37,25 @@ public static class Fanfarria
 
     private const int frecuencia = 22050;
 
-    // Golpes de tambor cada vez más fuertes
+    // Redoble de timbal cada vez más fuerte. Tono grave y suave: el ruido puro sonaba a petardeo en el móvil
     private static byte[] CrearRedoble()
     {
-        var muestras = new List<short>();
-        const int golpes = 22;
+        const int golpes = 14;
+        int paso = frecuencia / 15, largo = frecuencia / 4;
+        var onda = new double[golpes * paso + largo];
         for (int g = 0; g < golpes; g++)
         {
-            int total = frecuencia / 24;
-            double fuerza = 0.25 + 0.75 * g / golpes;
-            for (int i = 0; i < total; i++)
-                muestras.Add((short)((Random.Shared.NextDouble() * 2 - 1) * Math.Exp(-6.0 * i / total) * fuerza * 0.6 * short.MaxValue));
+            double fuerza = 0.2 + 0.8 * g / golpes;
+            for (int i = 0; i < largo; i++)
+            {
+                double t = (double)i / frecuencia;
+                onda[g * paso + i] += Math.Min(1, i / 100.0) * Math.Exp(-14 * t) * (1 - (double)i / largo) * fuerza
+                    * (Math.Sin(2 * Math.PI * 175 * t) + 0.4 * Math.Sin(2 * Math.PI * 262 * t));
+            }
         }
-        return Empaquetar(muestras);
+
+        double maximo = onda.Max(Math.Abs);
+        return Empaquetar(onda.Select(o => (short)(o / maximo * 0.6 * short.MaxValue)).ToList());
     }
 
     public static byte[] CrearWav(bool bingo, bool navidad = false)
