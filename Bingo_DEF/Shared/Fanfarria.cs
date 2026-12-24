@@ -1,10 +1,12 @@
 namespace Bingo_DEF;
 
-/// <summary>Melodía de victoria generada por código. Solo suena en Windows.</summary>
+/// <summary>Melodía de victoria generada por código. Suena en Windows y Android.</summary>
 public static class Fanfarria
 {
 #if WINDOWS
     private static Windows.Media.Playback.MediaPlayer? _reproductor;
+#elif ANDROID
+    private static Android.Media.MediaPlayer? _reproductor;
 #endif
 
     public static void Sonar(bool bingo, bool navidad) => Reproducir(CrearWav(bingo, navidad));
@@ -20,6 +22,18 @@ public static class Fanfarria
             var wav = new MemoryStream(sonido);
             _reproductor.Source = Windows.Media.Core.MediaSource.CreateFromStream(wav.AsRandomAccessStream(), "audio/wav");
             _reproductor.Play();
+        }
+        catch { } // Sin sonido se puede seguir jugando
+#elif ANDROID
+        try
+        {
+            var archivo = Path.Combine(FileSystem.CacheDirectory, "sonido.wav");
+            _reproductor?.Release();
+            File.WriteAllBytes(archivo, sonido);
+            _reproductor = new Android.Media.MediaPlayer();
+            _reproductor.SetDataSource(archivo);
+            _reproductor.Prepare();
+            _reproductor.Start();
         }
         catch { } // Sin sonido se puede seguir jugando
 #endif

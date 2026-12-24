@@ -614,7 +614,7 @@
             if (!setup) return;
 
             if (setup.cartones > 0) {
-                seleccionarCartones(setup.cartones, true);
+                seleccionarCartones(setup.cartones);
             }
 
             if (Array.isArray(setup.favoritos) && setup.favoritos.length > 0) {
@@ -641,11 +641,10 @@
             localStorage.setItem(setupKey || buildSetupKey(), JSON.stringify(payload));
         }
 
-        function seleccionarCartones(cantidad, desdeRestauracion = false) {
+        function seleccionarCartones(cantidad) {
             numCartones = cantidad;
             document.getElementById('favorites-section').classList.remove('hidden');
             document.getElementById('favorites-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
-            if (!desdeRestauracion) document.getElementById('fav1-number').focus();
 
             for (let i = 1; i <= 3; i++) {
                 const btn = document.getElementById(`carton-btn-${i}`);

@@ -102,8 +102,17 @@ public partial class MainPage : ContentPage
         IniciarEscuchaAvisos();
         _ = PublicarPartidaAsync();
 
+        bool esMovil = DeviceInfo.Current.Platform == DevicePlatform.Android || DeviceInfo.Current.Platform == DevicePlatform.iOS;
+        BarraPestanas.IsVisible = esMovil;
+        BtnElegirCartones.IsVisible = esMovil;
+        if (esMovil) CargarCartones();
+
         SizeChanged += (_, _) => AplicarLayoutResponsive();
-        Loaded += (_, _) => AplicarLayoutResponsive();
+        Loaded += (_, _) =>
+        {
+            AplicarLayoutResponsive();
+            try { DeviceDisplay.Current.KeepScreenOn = true; } catch { } // Si se apaga, se para el juego
+        };
     }
 
     private void AplicarLayoutResponsive()
@@ -117,6 +126,8 @@ public partial class MainPage : ContentPage
             : 450;
 
         BingoBoardGrid.HeightRequest = boardHeight;
+
+        AjustarMedidas(compact);
 
         if (_isCompactLayout == compact)
             return;
@@ -156,6 +167,91 @@ public partial class MainPage : ContentPage
         }
     }
 
+    // En pantallas estrechas los diálogos deben caber a lo ancho
+    private void AjustarMedidas(bool compact)
+    {
+        QRCodeImage.WidthRequest = QRCodeImage.HeightRequest = compact ? Math.Min(240, Width - 110) : 430;
+        SalaPanel.Padding = compact ? 16 : 30;
+        SalaPanel.Spacing = compact ? 20 : 50;
+        SalaTexto.WidthRequest = Math.Min(560, Width - 32);
+        SalaTitulo.FontSize = compact ? 32 : 48;
+
+        MarcadorCaja.WidthRequest = Math.Min(760, Width - 8);
+        MarcadorTitulo.FontSize = compact ? 23 : 42;
+        BtnVolverJuego.WidthRequest = compact ? 165 : 240;
+        BtnBorrarMarcador.WidthRequest = compact ? 125 : 180;
+
+        ValidationCaja.WidthRequest = Math.Min(450, Width - 24);
+        BtnSi.WidthRequest = BtnNo.WidthRequest = compact ? 120 : 150;
+
+        VictoryTitle.FontSize = compact ? 28 : 40;
+        VictoryMessage.FontSize = compact ? 22 : 28;
+        BtnNuevaPartida.WidthRequest = compact ? 145 : 200;
+
+        BoardBorder.Padding = compact ? 10 : 22;
+        BingoBoardGrid.ColumnSpacing = BingoBoardGrid.RowSpacing = compact ? 3 : 6;
+        HistorialBorder.HeightRequest = compact ? 146 : 96;
+        BallHistoryContainer.Spacing = compact ? 6 : 15;
+        HistorialGrid.RowDefinitions = compact ? [new(GridLength.Auto), new(GridLength.Auto)] : [];
+        Grid.SetColumnSpan(BallHistoryContainer, compact ? 3 : 1);
+        Grid.SetRow(BtnMarcador, compact ? 1 : 0);
+        Grid.SetRow(BtnQR, compact ? 1 : 0);
+
+        AjustesGrid.RowDefinitions = compact ? [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto)] : [];
+        Grid.SetColumnSpan(VoicePicker, compact ? 3 : 1);
+        ColocarAjuste(AjusteFrases, compact, 1);
+        ColocarAjuste(AjusteNavidad, compact, 2);
+
+        static void ColocarAjuste(View ajuste, bool compact, int orden)
+        {
+            Grid.SetRow(ajuste, compact ? orden : 0);
+            Grid.SetColumn(ajuste, compact ? 0 : orden);
+            Grid.SetColumnSpan(ajuste, compact ? 3 : 1);
+        }
+    }
+
+    private bool _cartonesCargados;
+
+    private void CargarCartones()
+    {
+        _cartonesCargados = true;
+        CartonesWeb.Source = new UrlWebViewSource { Url = UrlSala };
+    }
+
+    private void MostrarPestana(bool cartones)
+    {
+        if (cartones && !_cartonesCargados)
+            CargarCartones();
+
+        CartonesWeb.IsVisible = cartones;
+        MainScroll.IsVisible = !cartones;
+        BtnMando.BackgroundColor = Color.FromArgb(cartones ? "#1E5B6E" : "#C648FF");
+        BtnCartones.BackgroundColor = Color.FromArgb(cartones ? "#C648FF" : "#1E5B6E");
+        NieveView.IsVisible = NavidadCheck.IsChecked && !cartones; // La web ya tiene su nieve
+    }
+
+    private void OnMandoClicked(object? sender, EventArgs e) => MostrarPestana(false);
+    private void OnCartonesClicked(object? sender, EventArgs e) => MostrarPestana(true);
+
+    private void OnElegirCartonesClicked(object? sender, EventArgs e)
+    {
+        QRModal.IsVisible = false;
+        MostrarPestana(true);
+    }
+
+    // Si no había red, se vuelve a intentar al pulsar la pestaña
+    private void OnCartonesNavigated(object? sender, WebNavigatedEventArgs e) =>
+        _cartonesCargados = e.Result == WebNavigationResult.Success;
+
+    // El botón atrás de Android cerraría la app y se perdería la partida
+    protected override bool OnBackButtonPressed()
+    {
+        if (MarcadorOverlay.IsVisible) MarcadorOverlay.IsVisible = false;
+        else if (QRModal.IsVisible) QRModal.IsVisible = false;
+        else MostrarPestana(false);
+        return true;
+    }
+
     private void OnNavidadChanged(object? sender, CheckedChangedEventArgs e)
     {
         bool navidad = e.Value;
@@ -164,7 +260,7 @@ public partial class MainPage : ContentPage
         Fondo3.Color = Color.FromArgb(navidad ? "#0F4A2C" : "#173F52");
         ActualizarTension();
         BolaEnganche.IsVisible = navidad;
-        NieveView.IsVisible = navidad;
+        NieveView.IsVisible = navidad && !CartonesWeb.IsVisible;
         if (navidad) _nieveTimer.Start();
         else _nieveTimer.Stop();
 
@@ -322,10 +418,10 @@ public partial class MainPage : ContentPage
             int puesto = 1 + lista.Count(x => x.Puntos > p.Puntos); // Los empates comparten medalla
             string medalla = puesto switch { 1 => "🥇", 2 => "🥈", 3 => "🥉", _ => $"{puesto}." };
 
-            var fila = new Grid { ColumnDefinitions = { new(60), new(GridLength.Star), new(GridLength.Auto), new(130) }, ColumnSpacing = 14 };
+            var fila = new Grid { ColumnDefinitions = { new(_isCompactLayout ? 34 : 60), new(GridLength.Star), new(GridLength.Auto), new(_isCompactLayout ? 50 : 130) }, ColumnSpacing = _isCompactLayout ? 6 : 14 };
             void Poner(string texto, int columna, Color color, LayoutOptions lado) => fila.Add(new Label
             {
-                Text = texto, TextColor = color, FontSize = puesto == 1 ? 30 : 24, FontAttributes = FontAttributes.Bold,
+                Text = texto, TextColor = color, FontSize = _isCompactLayout ? 17 : puesto == 1 ? 30 : 24, FontAttributes = FontAttributes.Bold,
                 HorizontalOptions = lado, VerticalOptions = LayoutOptions.Center
             }, columna);
 
@@ -489,7 +585,13 @@ public partial class MainPage : ContentPage
         VictoryEmoji.Text = premioLimpio == "BINGO" ? "👑" : "⭐";
 
         BtnNuevaPartida.IsVisible = (premioLimpio == "BINGO");
-        BtnSeguirPartida.WidthRequest = (premioLimpio == "BINGO") ? 200 : 350;
+        BtnSeguirPartida.WidthRequest = (premioLimpio, _isCompactLayout) switch
+        {
+            ("BINGO", true) => 145,
+            ("BINGO", false) => 200,
+            (_, true) => 260,
+            _ => 350
+        };
 
         PintarCartonGanador(resultado);
 
@@ -516,6 +618,10 @@ public partial class MainPage : ContentPage
 
     private void PintarCartonGanador(ResultadoPremio resultado)
     {
+        double celda = Math.Min(66, (Width - 100) / 9);
+        VictoryCartonGrid.ColumnDefinitions = [.. Enumerable.Range(0, 9).Select(_ => new ColumnDefinition(celda))];
+        VictoryCartonGrid.RowDefinitions = [.. Enumerable.Range(0, 3).Select(_ => new RowDefinition(Math.Min(56, celda * 1.2)))];
+        VictoryCartonGrid.ColumnSpacing = VictoryCartonGrid.RowSpacing = celda < 50 ? 3 : 5;
         VictoryCartonGrid.Children.Clear();
         VictoryCarton.IsVisible = resultado.Correcto == true;
         if (resultado.Correcto != true)
@@ -536,7 +642,7 @@ public partial class MainPage : ContentPage
                     {
                         Text = numero.ToString(),
                         TextColor = Colors.Black,
-                        FontSize = 28,
+                        FontSize = Math.Min(28, celda * 0.55),
                         FontAttributes = FontAttributes.Bold,
                         HorizontalOptions = LayoutOptions.Center,
                         VerticalOptions = LayoutOptions.Center
@@ -599,8 +705,9 @@ public partial class MainPage : ContentPage
 
         // En x1.5 y x2 la frase se lee pero no se dice: la voz se quedaría atrás
         bool decirFrase = FrasesCheck.IsChecked && frase.Length > 0 && _timer.Interval >= TimeSpan.FromSeconds(4);
-        if (VoicePicker.SelectedItem is Locale voz)
-            await HablarAsync(decirFrase ? $"{n}. {frase}" : n.ToString(), new SpeechOptions { Locale = voz });
+        // Sin voz elegida se usa la que tenga el dispositivo por defecto
+        var opciones = VoicePicker.SelectedItem is Locale voz ? new SpeechOptions { Locale = voz } : null;
+        await HablarAsync(decirFrase ? $"{n}. {frase}" : n.ToString(), opciones);
 
         // Tras hablar puede haber cambiado la partida
         nuevosApunto.RemoveAll(c => _bingoAnunciado.Contains(c));
@@ -712,9 +819,11 @@ public partial class MainPage : ContentPage
         _ = PublicarPartidaAsync();
     }
 
+    private string UrlSala => $"https://dpg210.github.io/bingo/?sala={_idSala}";
+
     private async Task GenerarCodigoQR()
     {
-        string url = $"https://dpg210.github.io/bingo/?sala={_idSala}";
+        string url = UrlSala;
         byte[] imageBytes = await Task.Run(() => {
             var qr = QRCodeGenerator.CreateQrCode(url, ECCLevel.Q);
             using var surface = SKSurface.Create(new SKImageInfo(600, 600));
@@ -760,13 +869,23 @@ public partial class MainPage : ContentPage
 
     private async Task CargarVoces()
     {
-        try
+        // En Android el motor de voz puede tardar unos segundos en estar listo
+        for (int intento = 0; intento < 5; intento++)
         {
-            var locales = await TextToSpeech.Default.GetLocalesAsync();
-            VoicePicker.ItemsSource = locales.Where(l => l.Language.StartsWith("es")).ToList();
-            if (VoicePicker.ItemsSource.Count > 0) VoicePicker.SelectedIndex = 0;
+            try
+            {
+                var locales = await TextToSpeech.Default.GetLocalesAsync();
+                var voces = locales.Where(l => l.Language.StartsWith("es")).ToList();
+                if (voces.Count > 0)
+                {
+                    VoicePicker.ItemsSource = voces;
+                    VoicePicker.SelectedIndex = Math.Max(0, voces.FindIndex(l => l.Country is "ES" or "ESP"));
+                    return;
+                }
+            }
+            catch { }
+            await Task.Delay(2000);
         }
-        catch { }
     }
 
     private void ActualizarHistorial(int n)

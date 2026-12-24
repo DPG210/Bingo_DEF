@@ -1,4 +1,4 @@
-using System.Text.Json;
+using Newtonsoft.Json;
 
 namespace Bingo_DEF;
 
@@ -24,7 +24,7 @@ public sealed class Marcador
         _archivo = archivo;
         try
         {
-            var guardado = JsonSerializer.Deserialize<Guardado>(File.ReadAllText(archivo));
+            var guardado = JsonConvert.DeserializeObject<Guardado>(File.ReadAllText(archivo));
             if (guardado?.Noche == Noche)
                 _lista = guardado.Lista;
         }
@@ -60,7 +60,7 @@ public sealed class Marcador
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_archivo)!);
-            File.WriteAllText(_archivo, JsonSerializer.Serialize(new Guardado(Noche, _lista)));
+            File.WriteAllText(_archivo, JsonConvert.SerializeObject(new Guardado(Noche, _lista)));
         }
         catch { } // Sin guardar, el marcador sigue en pantalla
     }
