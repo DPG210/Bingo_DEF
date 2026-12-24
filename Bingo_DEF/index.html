@@ -219,6 +219,34 @@
             text-shadow: 0 1px 0 rgba(255,255,255,0.6);
         }
 
+        .historial { display: flex; gap: 8px; justify-content: center; min-height: 38px; margin-bottom: 10px; }
+        .historial span {
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            background: #dfe8ee;
+            color: var(--dark);
+        }
+
+        .todas-bolas { max-width: 500px; margin: 0 auto 16px; }
+        .todas-bolas summary { cursor: pointer; padding: 12px; color: var(--accent-2); font-weight: bold; }
+        .tablero { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }
+        .tablero span { padding: 6px 0; border-radius: 6px; background: rgba(255,255,255,0.06); color: #7f93a3; }
+        .tablero .salida { background: #ffd700; color: #111; font-weight: bold; }
+
+        .aviso-ronda {
+            max-width: 500px;
+            margin: 0 auto 12px;
+            padding: 12px;
+            border-radius: 14px;
+            background: var(--win);
+            font-weight: bold;
+        }
+
         #info-player {
             color: #90a4b2 !important;
             letter-spacing: 0.2px;
@@ -284,11 +312,17 @@
     </div>
 
     <div id="game-screen">
+        <div id="aviso-ronda" class="aviso-ronda hidden" role="status">¡Partida nueva! Ya tienes cartones nuevos.</div>
         <div style="display:flex; gap:10px; max-width:500px; margin:auto; margin-bottom:10px;">
             <button id="BtnLinea" class="btn btn-linea" onclick="cantar('LÍNEA')">LÍNEA</button>
             <button class="btn btn-bingo" onclick="cantar('BINGO')">BINGO</button>
         </div>
         <div class="last-ball" id="last-ball">--</div>
+        <div class="historial" id="historial" aria-label="Bolas anteriores"></div>
+        <details class="todas-bolas">
+            <summary id="contador-bolas">Ver todas las bolas (0/90)</summary>
+            <div class="tablero" id="tablero"></div>
+        </details>
         <div class="cartones-wrap" id="cartones-container"></div>
         <p id="info-player" style="color: #888; margin-top:15px;"></p>
     </div>
@@ -303,10 +337,10 @@
         let favoritos = [];
         let setupKey = "";
         const partidaKey = `bingo_state_${sala}`;
-        const lineaKey = `bingo_linea_${sala}`;
-        const lineaConfirmadaKey = `bingo_linea_confirmada_${sala}`;
-        const lineaSignalKey = `bingo_linea_signal_${sala}`;
-        let lineaPollingTimer = null;
+        const rondaKey = `bingo_ronda_${sala}`;
+        let ronda = Number(localStorage.getItem(rondaKey)) || 1;
+        let lineaGanada = false;
+        let misCartones = [];
 
         function buildSetupKey() {
             return `bingo_setup_${sala}`;
@@ -347,38 +381,43 @@
             document.getElementById('login-screen').classList.add('hidden');
             document.getElementById('setup-screen').classList.add('hidden');
             document.getElementById('game-screen').style.display = 'block';
-            iniciarPollingLinea();
-        }
-
-        function leerLineaGanada() {
-            return localStorage.getItem(lineaKey) === 'true' || localStorage.getItem(lineaConfirmadaKey) === 'true' || localStorage.getItem(lineaSignalKey) === 'true';
-        }
-
-        function guardarLineaGanada(valor) {
-            localStorage.setItem(lineaKey, valor ? 'true' : 'false');
-        }
-
-        function guardarLineaConfirmada(valor) {
-            localStorage.setItem(lineaConfirmadaKey, valor ? 'true' : 'false');
-        }
-
-        function guardarLineaSignal(valor) {
-            localStorage.setItem(lineaSignalKey, valor ? 'true' : 'false');
         }
 
         function aplicarEstadoLinea() {
             const btnLinea = document.getElementById('BtnLinea');
-            if (!btnLinea) return;
-            const ganada = leerLineaGanada();
-            btnLinea.disabled = ganada;
-            btnLinea.style.opacity = ganada ? '0.45' : '1';
+            btnLinea.disabled = lineaGanada;
+            btnLinea.style.opacity = lineaGanada ? '0.45' : '1';
         }
 
-        function iniciarPollingLinea() {
-            if (lineaPollingTimer) return;
-            lineaPollingTimer = setInterval(() => {
-                aplicarEstadoLinea();
-            }, 1000);
+        function mostrarBolas(bolas) {
+            document.getElementById('last-ball').innerText = bolas.length ? bolas[bolas.length - 1] : '--';
+            document.getElementById('historial').innerHTML = bolas.slice(-6, -1).reverse()
+                .map(n => `<span>${Number(n)}</span>`).join('');
+            document.getElementById('contador-bolas').innerText = `Ver todas las bolas (${bolas.length}/90)`;
+
+            const salidas = new Set(bolas);
+            document.getElementById('tablero').innerHTML = Array.from({ length: 90 }, (_, i) =>
+                `<span class="${salidas.has(i + 1) ? 'salida' : ''}">${i + 1}</span>`).join('');
+        }
+
+        function cambiarRonda(nueva) {
+            const habiaRonda = localStorage.getItem(rondaKey) !== null;
+            ronda = nueva;
+            localStorage.setItem(rondaKey, nueva);
+
+            // Los cartones de la partida anterior ya no sirven
+            Object.keys(localStorage)
+                .filter(k => k.startsWith(`bingo_v3_${sala}_`) && !k.startsWith(`bingo_v3_${sala}_r${nueva}_`))
+                .forEach(k => localStorage.removeItem(k));
+
+            if (document.getElementById('game-screen').style.display !== 'block') return;
+            init(numCartones, favoritos);
+
+            if (habiaRonda) {
+                const aviso = document.getElementById('aviso-ronda');
+                aviso.classList.remove('hidden');
+                setTimeout(() => aviso.classList.add('hidden'), 6000);
+            }
         }
 
         function restaurarPartidaGuardada() {
@@ -535,6 +574,7 @@
         function init(cantidad, favoritosConfig) {
             const cont = document.getElementById('cartones-container');
             cont.innerHTML = '';
+            misCartones = [];
 
             const signature = favoritosConfig
                 .map(f => `${f.numero}-${f.cartons.join('')}`)
@@ -546,7 +586,7 @@
                     .filter(f => f.cartons.includes(cartonIndex))
                     .map(f => f.numero);
 
-                const key = `bingo_v3_${sala}_${cantidad}_${signature}_${cartonIndex}`;
+                const key = `bingo_v3_${sala}_r${ronda}_${cantidad}_${signature}_${cartonIndex}`;
                 let matrix = JSON.parse(localStorage.getItem(key));
 
                 if (matrix) {
@@ -555,6 +595,8 @@
                 } else {
                     matrix = generarNatural(key, forced);
                 }
+
+                misCartones.push(matrix);
 
                 const wrapper = document.createElement('div');
                 wrapper.className = 'carton-card';
@@ -704,38 +746,32 @@
         }
 
         function cantar(tipo) {
-            if (tipo === 'LÍNEA' && leerLineaGanada()) {
+            if (tipo === 'LÍNEA' && lineaGanada) {
                 alert('La línea ya fue validada en esta sala.');
                 return;
             }
-            db.ref(`Salas/${sala}/Avisos`).push({ jugador: miNick, tipo: tipo, t: Date.now() });
+            db.ref(`Salas/${sala}/Avisos`).push({
+                jugador: miNick,
+                tipo: tipo,
+                t: Date.now(),
+                ronda: ronda,
+                cartones: misCartones.map(m => m.map(fila => fila.filter(Boolean).map(celda => celda.v)))
+            });
             alert("¡" + tipo + " enviada!");
         }
 
-        db.ref(`Salas/${sala}/LineaGanada`).on('value', snap => {
-            const ganada = !!snap.val();
-            guardarLineaGanada(ganada);
-            guardarLineaConfirmada(ganada);
-            guardarLineaSignal(ganada);
+        db.ref(`Salas/${sala}/Partida`).on('value', snap => {
+            const partida = snap.val();
+            if (!partida) return;
+            if (partida.ronda !== ronda || localStorage.getItem(rondaKey) === null) cambiarRonda(partida.ronda);
+            lineaGanada = !!partida.linea;
             aplicarEstadoLinea();
-        });
-
-        db.ref(`Salas/${sala}/LineaSignal`).on('value', snap => {
-            const signal = snap.val();
-            const confirmada = !!signal && (signal.ok === true || signal.confirmada === true || signal === true);
-            guardarLineaSignal(confirmada);
-            if (confirmada) {
-                guardarLineaConfirmada(true);
-                aplicarEstadoLinea();
-            }
-        });
-
-        db.ref(`Salas/${sala}/Ultima`).on('value', snap => {
-            if (snap.val()) document.getElementById('last-ball').innerText = snap.val();
+            mostrarBolas(partida.bolas || []);
         });
 
         (function iniciarAplicacion() {
             setupKey = buildSetupKey();
+            mostrarBolas([]);
             if (!miNick) {
                 mostrarLogin();
                 return;
@@ -745,12 +781,6 @@
             restaurarPartidaGuardada();
         })();
 
-        window.addEventListener('beforeunload', () => {
-            if (lineaPollingTimer) {
-                clearInterval(lineaPollingTimer);
-                lineaPollingTimer = null;
-            }
-        });
     </script>
 </body>
 </html>

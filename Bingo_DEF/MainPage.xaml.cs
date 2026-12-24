@@ -9,7 +9,7 @@ namespace Bingo_DEF;
 
 public partial class MainPage : ContentPage
 {
-    private string _idSala;
+    private readonly string _idSala;
     private List<int> _bombo = Enumerable.Range(1, 90).ToList();
     private List<int> _ultimasBolas = new List<int>();
     private int _contadorBolas = 0;
@@ -20,6 +20,24 @@ public partial class MainPage : ContentPage
     private TaskCompletionSource<bool>? _validacionTcs; // Variable para controlar la alerta personalizada
     private bool _isCompactLayout;
     private bool _lineaHabilitada = true;
+
+    private const string TextoEsperando = "Esperando avisos...";
+    private const string TextoSinConexion = "⚠️ Sin conexión: los móviles no reciben las bolas. Reintentando...";
+
+    // Avisos pendientes de validar: se atienden de uno en uno, por orden de llegada
+    private readonly Queue<(string Nick, string Premio, JToken? Cartones)> _avisosPendientes = new();
+    private readonly SemaphoreSlim _turnoDialogo = new(1, 1);
+    private TaskCompletionSource<bool>? _victoriaTcs;
+    private bool _procesandoAvisos;
+    private bool _reanudarTrasAvisos;
+
+    private readonly HashSet<string> _avisosVistos = new(); // Al reconectar, Firebase repite los antiguos
+
+    // Estado de la partida que ven los móviles
+    private int _ronda = 1;
+    private readonly List<int> _bolasSalidas = new();
+    private bool _partidaPorPublicar;
+    private bool _publicandoPartida;
 
     private readonly FirebaseClient _fb = new FirebaseClient("https://bingov3-1ec3a-default-rtdb.europe-west1.firebasedatabase.app/");
 
@@ -36,22 +54,10 @@ public partial class MainPage : ContentPage
         BuildBoard();
         _ = CargarVoces();
         IniciarEscuchaAvisos();
-        _ = CargarEstadoInicialLineaGanada();
-        IniciarEscuchaLineaGanada();
+        _ = PublicarPartidaAsync();
 
         SizeChanged += (_, _) => AplicarLayoutResponsive();
         Loaded += (_, _) => AplicarLayoutResponsive();
-    }
-
-    private async Task CargarEstadoInicialLineaGanada()
-    {
-        try
-        {
-            var valor = await _fb.Child("Salas").Child(_idSala).Child("LineaGanada").OnceSingleAsync<bool?>();
-            if (valor == true)
-                MainThread.BeginInvokeOnMainThread(DeshabilitarLinea);
-        }
-        catch { }
     }
 
     private void AplicarLayoutResponsive()
@@ -111,49 +117,77 @@ public partial class MainPage : ContentPage
            .Subscribe(notif => {
                if (notif?.Object != null)
                {
+                   var clave = notif.Key;
+                   var ronda = notif.Object["ronda"]?.ToString();
+                   var cartones = notif.Object["cartones"];
                    var nick = notif.Object["jugador"]?.ToString() ?? "Alguien";
                    var premioRaw = notif.Object["tipo"]?.ToString() ?? "Premio";
                    var premio = premioRaw.ToUpper().Trim();
 
-                   MainThread.BeginInvokeOnMainThread(async () => {
-                       _timer.Stop();
-                       NotificationLabel.Text = $"📢 {nick.ToUpper()} CANTA {premio} 📢";
-                       await TextToSpeech.Default.SpeakAsync($"Atención, {nick} ha cantado {premio}");
-
-                       string textoAlerta = (premio == "BINGO")
-                           ? $"🔥 ¡{nick} dice tener BINGO! ¿Es correcto?"
-                           : $"⭐ {nick} dice tener LÍNEA. ¿Es correcta?";
-
-                       bool esValido = await MostrarValidacionPersonalizada(textoAlerta);
-
-                       if (esValido)
-                       {
-                           if (premio == "LÍNEA")
-                               DeshabilitarLinea();
-
-                           await MostrarAnimacionVictoria(nick, premio);
-                       }
-                       else
-                       {
-                           _timer.Start();
-                           NotificationLabel.Text = "Esperando avisos...";
-                       }
+                   MainThread.BeginInvokeOnMainThread(() => {
+                       if (!_avisosVistos.Add(clave)) return;
+                       if (ronda != null && ronda != _ronda.ToString()) return; // Aviso de una partida anterior
+                       _avisosPendientes.Enqueue((nick, premio, cartones));
+                       _ = ProcesarAvisosAsync();
                    });
                }
-           });
+           }, _ => MainThread.BeginInvokeOnMainThread(async () => {
+               await Task.Delay(3000);
+               IniciarEscuchaAvisos();
+           }));
     }
 
-    private void IniciarEscuchaLineaGanada()
+    private async Task ProcesarAvisosAsync()
     {
-        _fb.Child("Salas").Child(_idSala).Child("LineaSignal")
-            .AsObservable<JObject>()
-            .Subscribe(evt =>
+        if (_procesandoAvisos)
+            return;
+
+        _procesandoAvisos = true;
+        _reanudarTrasAvisos = _timer.IsRunning;
+        _timer.Stop();
+
+        await _turnoDialogo.WaitAsync();
+        try
+        {
+            while (_avisosPendientes.TryDequeue(out var aviso))
             {
-                if (evt?.Object != null)
+                var (nick, premio, cartones) = aviso;
+                NotificationLabel.Text = $"📢 {nick.ToUpper()} CANTA {premio} 📢";
+                await HablarAsync($"Atención, {nick} ha cantado {premio}");
+
+                string comprobacion = ComprobadorPremio.Comprobar(premio, cartones, _bolasSalidas);
+                string textoAlerta = (premio == "BINGO")
+                    ? $"🔥 ¡{nick} dice tener BINGO!\n{comprobacion}\n¿Lo das por bueno?"
+                    : $"⭐ {nick} dice tener LÍNEA.\n{comprobacion}\n¿La das por buena?";
+
+                if (await MostrarValidacionPersonalizada(textoAlerta))
                 {
-                    MainThread.BeginInvokeOnMainThread(DeshabilitarLinea);
+                    if (premio == "LÍNEA")
+                        DeshabilitarLinea();
+
+                    await MostrarAnimacionVictoria(nick, premio);
                 }
-            });
+            }
+        }
+        finally
+        {
+            _turnoDialogo.Release();
+            _procesandoAvisos = false;
+            NotificationLabel.Text = TextoEsperando;
+
+            // Solo sigue sacando bolas si no estaba en pausa
+            if (_reanudarTrasAvisos)
+                _timer.Start();
+        }
+    }
+
+    private static async Task HablarAsync(string texto, SpeechOptions? opciones = null)
+    {
+        try
+        {
+            await TextToSpeech.Default.SpeakAsync(texto, opciones);
+        }
+        catch { } // Sin voz se puede seguir jugando
     }
 
     private void DeshabilitarLinea()
@@ -172,9 +206,7 @@ public partial class MainPage : ContentPage
             btnLinea.Opacity = 0.45;
         }
 
-        _ = _fb.Child("Salas").Child(_idSala).Child("LineaGanada").PutAsync(true);
-        _ = _fb.Child("Salas").Child(_idSala).Child("LineaConfirmada").PutAsync(true);
-        _ = _fb.Child("Salas").Child(_idSala).Child("LineaSignal").PutAsync(new { t = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ok = true });
+        _ = PublicarPartidaAsync();
     }
 
     private async Task MostrarAnimacionVictoria(string nick, string premio)
@@ -186,11 +218,14 @@ public partial class MainPage : ContentPage
         BtnNuevaPartida.IsVisible = (premioLimpio == "BINGO");
         BtnSeguirPartida.WidthRequest = (premioLimpio == "BINGO") ? 200 : 350;
 
+        var cerrada = new TaskCompletionSource<bool>();
+        _victoriaTcs = cerrada;
         VictoryOverlay.IsVisible = true;
         VictoryOverlay.Opacity = 0;
         await VictoryOverlay.FadeTo(1, 500);
         _ = VictoryTitle.ScaleTo(1.2, 500).ContinueWith(t => MainThread.BeginInvokeOnMainThread(() => VictoryTitle.ScaleTo(1.0, 500)));
-        await TextToSpeech.Default.SpeakAsync($"Felicidades {nick}!");
+        await HablarAsync($"Felicidades {nick}!");
+        await cerrada.Task; // El siguiente aviso espera a que se cierre esta pantalla
     }
 
     private void MarcarTablero(int n)
@@ -217,16 +252,57 @@ public partial class MainPage : ContentPage
         int n = _bombo[_rnd.Next(_bombo.Count)];
         _bombo.Remove(n);
         _contadorBolas++;
+        _bolasSalidas.Add(n);
 
         BallCounterLabel.Text = $"Bolas: {_contadorBolas}/90";
         CurrentNumberLabel.Text = n.ToString();
         MarcarTablero(n);
         ActualizarHistorial(n);
 
-        await _fb.Child("Salas").Child(_idSala).Child("Ultima").PutAsync(n);
+        _ = PublicarPartidaAsync();
 
         if (VoicePicker.SelectedItem is Locale voz)
-            await TextToSpeech.Default.SpeakAsync(n.ToString(), new SpeechOptions { Locale = voz });
+            await HablarAsync(n.ToString(), new SpeechOptions { Locale = voz });
+    }
+
+    // Envía el estado completo a los móviles y reintenta si falla la red
+    private async Task PublicarPartidaAsync()
+    {
+        _partidaPorPublicar = true;
+        if (_publicandoPartida)
+            return;
+
+        _publicandoPartida = true;
+        try
+        {
+            while (_partidaPorPublicar)
+            {
+                _partidaPorPublicar = false;
+                try
+                {
+                    await _fb.Child("Salas").Child(_idSala).Child("Partida").PutAsync(new
+                    {
+                        ronda = _ronda,
+                        bolas = _bolasSalidas.ToArray(),
+                        linea = !_lineaHabilitada
+                    });
+
+                    if (NotificationLabel.Text == TextoSinConexion)
+                        NotificationLabel.Text = TextoEsperando;
+                }
+                catch
+                {
+                    _partidaPorPublicar = true;
+                    if (!_procesandoAvisos)
+                        NotificationLabel.Text = TextoSinConexion;
+                    await Task.Delay(3000);
+                }
+            }
+        }
+        finally
+        {
+            _publicandoPartida = false;
+        }
     }
 
     private void BuildBoard()
@@ -246,30 +322,35 @@ public partial class MainPage : ContentPage
         }
     }
 
-    private void OnCloseVictoryClicked(object sender, EventArgs e) { VictoryOverlay.IsVisible = false; _timer.Start(); }
+    private void OnCloseVictoryClicked(object sender, EventArgs e) { VictoryOverlay.IsVisible = false; _victoriaTcs?.TrySetResult(true); }
 
     private void OnVictoryResetClicked(object sender, EventArgs e)
     {
         VictoryOverlay.IsVisible = false;
         OnReiniciarClicked(null, EventArgs.Empty);
+        _victoriaTcs?.TrySetResult(true);
     }
 
     private async void OnReiniciarClicked(object? sender, EventArgs e)
     {
         if (sender is Button b && b.Text == "RESET")
         {
-            bool confirmar = await MostrarValidacionPersonalizada("¿Seguro que quieres crear una nueva sala?");
+            if (!_turnoDialogo.Wait(0)) return; // Ya hay otro diálogo abierto
+
+            bool confirmar;
+            try { confirmar = await MostrarValidacionPersonalizada("¿Empezar una partida nueva? Todos recibirán cartones nuevos."); }
+            finally { _turnoDialogo.Release(); }
             if (!confirmar) return;
         }
 
         _timer.Stop();
-        _idSala = "SALA" + DateTime.Now.Ticks.ToString().Substring(10);
+        _avisosPendientes.Clear();
+        _reanudarTrasAvisos = false;
+        _ronda++; // Misma sala: los móviles cambian de cartones sin volver a escanear el QR
+        _bolasSalidas.Clear();
         _lineaHabilitada = true;
         LineaStatusLabel.IsVisible = false;
         LineaStatusLabel.Text = string.Empty;
-        _ = _fb.Child("Salas").Child(_idSala).Child("LineaGanada").PutAsync(false);
-        _ = _fb.Child("Salas").Child(_idSala).Child("LineaConfirmada").PutAsync(false);
-        _ = _fb.Child("Salas").Child(_idSala).Child("LineaSignal").PutAsync(new { t = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ok = false });
 
         _bombo = Enumerable.Range(1, 90).ToList();
         _ultimasBolas.Clear();
@@ -277,16 +358,11 @@ public partial class MainPage : ContentPage
 
         BallCounterLabel.Text = "Bolas: 0/90";
         CurrentNumberLabel.Text = "--";
-        NotificationLabel.Text = "Esperando avisos...";
+        NotificationLabel.Text = TextoEsperando;
         BallHistoryContainer.Children.Clear();
 
         BuildBoard();
-        await GenerarCodigoQR();
-
-        IniciarEscuchaAvisos();
-        IniciarEscuchaLineaGanada();
-
-        QRModal.IsVisible = true;
+        _ = PublicarPartidaAsync();
     }
 
     private async Task GenerarCodigoQR()
@@ -303,8 +379,18 @@ public partial class MainPage : ContentPage
         QRCodeImage.Source = ImageSource.FromStream(() => new MemoryStream(imageBytes));
     }
 
-    private void OnStartClicked(object sender, EventArgs e) => _timer.Start();
-    private void OnPauseClicked(object sender, EventArgs e) => _timer.Stop();
+    private void OnStartClicked(object sender, EventArgs e)
+    {
+        if (_procesandoAvisos) _reanudarTrasAvisos = true;
+        else _timer.Start();
+    }
+
+    private void OnPauseClicked(object sender, EventArgs e)
+    {
+        _reanudarTrasAvisos = false;
+        _timer.Stop();
+    }
+
     private void OnCloseQRClicked(object sender, EventArgs e) => QRModal.IsVisible = false;
     private async void OnGenerateQRClicked(object sender, EventArgs e) { await GenerarCodigoQR(); QRModal.IsVisible = true; }
     private void SetVel1(object sender, EventArgs e) { _timer.Interval = TimeSpan.FromSeconds(4); ActualizarEstiloBotonesVelocidad((Button)sender); }
