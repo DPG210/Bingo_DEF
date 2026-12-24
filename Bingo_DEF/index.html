@@ -247,6 +247,25 @@
             font-weight: bold;
         }
 
+        .bola-nueva { animation: bola-nueva .5s ease-out; }
+        @keyframes bola-nueva {
+            from { transform: translateX(-120px) rotate(-360deg) scale(.5); opacity: 0; }
+            to { transform: none; opacity: 1; }
+        }
+
+        .respuesta { background: #1c6fa8; font-size: 1.15rem; }
+        .respuesta.valida { background: var(--win); font-size: 1.5rem; }
+        .respuesta.no-valida { background: #b3261e; }
+
+        .confeti { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 10; }
+        .confeti i { position: absolute; top: -20px; width: 10px; height: 16px; animation: caer linear forwards; }
+        @keyframes caer { to { transform: translateY(110vh) rotate(900deg); } }
+
+        @media (prefers-reduced-motion: reduce) {
+            .bola-nueva { animation: none; }
+            .confeti { display: none; }
+        }
+
         #info-player {
             color: #90a4b2 !important;
             letter-spacing: 0.2px;
@@ -313,9 +332,10 @@
 
     <div id="game-screen">
         <div id="aviso-ronda" class="aviso-ronda hidden" role="status">¡Partida nueva! Ya tienes cartones nuevos.</div>
+        <div id="respuesta" class="aviso-ronda respuesta hidden" role="status"></div>
         <div style="display:flex; gap:10px; max-width:500px; margin:auto; margin-bottom:10px;">
             <button id="BtnLinea" class="btn btn-linea" onclick="cantar('LÍNEA')">LÍNEA</button>
-            <button class="btn btn-bingo" onclick="cantar('BINGO')">BINGO</button>
+            <button id="BtnBingo" class="btn btn-bingo" onclick="cantar('BINGO')">BINGO</button>
         </div>
         <div class="last-ball" id="last-ball">--</div>
         <div class="historial" id="historial" aria-label="Bolas anteriores"></div>
@@ -341,6 +361,8 @@
         let ronda = Number(localStorage.getItem(rondaKey)) || 1;
         let lineaGanada = false;
         let misCartones = [];
+        let ultimaBola = null;
+        const esperando = new Map(); // premio cantado -> función que deja de esperar la respuesta
 
         function buildSetupKey() {
             return `bingo_setup_${sala}`;
@@ -385,12 +407,75 @@
 
         function aplicarEstadoLinea() {
             const btnLinea = document.getElementById('BtnLinea');
-            btnLinea.disabled = lineaGanada;
-            btnLinea.style.opacity = lineaGanada ? '0.45' : '1';
+            btnLinea.disabled = lineaGanada || esperando.has('LÍNEA');
+            btnLinea.style.opacity = btnLinea.disabled ? '0.45' : '1';
+            document.getElementById('BtnBingo').disabled = esperando.has('BINGO');
+        }
+
+        let respuestaTimer = null;
+        function mostrarRespuesta(texto, clase = '', segundos = 0) {
+            const caja = document.getElementById('respuesta');
+            clearTimeout(respuestaTimer);
+            caja.className = `aviso-ronda respuesta ${clase}`;
+            caja.innerText = texto;
+            if (segundos) respuestaTimer = setTimeout(() => caja.classList.add('hidden'), segundos * 1000);
+        }
+
+        function lanzarConfeti() {
+            const colores = ['#ff5a5f', '#ff9f1c', '#ffd23f', '#2ec4b6', '#3a86ff', '#c648ff'];
+            const capa = document.createElement('div');
+            capa.className = 'confeti';
+            for (let i = 0; i < 70; i++) {
+                const papel = document.createElement('i');
+                papel.style.left = `${Math.random() * 100}%`;
+                papel.style.background = colores[i % colores.length];
+                papel.style.animationDuration = `${2 + Math.random() * 2}s`;
+                papel.style.animationDelay = `${Math.random()}s`;
+                capa.appendChild(papel);
+            }
+            document.body.appendChild(capa);
+            setTimeout(() => capa.remove(), 5500);
+        }
+
+        function esperarRespuesta(tipo, clave) {
+            const ref = db.ref(`Salas/${sala}/Respuestas/${clave}`);
+            const terminar = () => {
+                ref.off();
+                clearTimeout(limite);
+                esperando.delete(tipo);
+                aplicarEstadoLinea();
+            };
+            const limite = setTimeout(() => {
+                terminar();
+                mostrarRespuesta(`Sin respuesta todavía. Si hace falta, canta ${tipo} otra vez.`, '', 8);
+            }, 60000);
+            esperando.set(tipo, terminar);
+            aplicarEstadoLinea();
+
+            ref.on('value', snap => {
+                const r = snap.val();
+                if (!r) return;
+                terminar();
+                if (r.valido) {
+                    mostrarRespuesta(`🎉 ¡${tipo} ${tipo === 'BINGO' ? 'válido' : 'válida'}! 🎉`, 'valida', 10);
+                    lanzarConfeti();
+                    if (navigator.vibrate) navigator.vibrate([200, 100, 200, 100, 400]);
+                } else {
+                    mostrarRespuesta(`${tipo} no ${tipo === 'BINGO' ? 'válido' : 'válida'}. ${r.detalle || ''}`, 'no-valida', 10);
+                }
+            });
         }
 
         function mostrarBolas(bolas) {
-            document.getElementById('last-ball').innerText = bolas.length ? bolas[bolas.length - 1] : '--';
+            const bola = document.getElementById('last-ball');
+            const nueva = bolas.length ? bolas[bolas.length - 1] : '--';
+            bola.innerText = nueva;
+            if (nueva !== ultimaBola) {
+                ultimaBola = nueva;
+                bola.classList.remove('bola-nueva');
+                void bola.offsetWidth; // Reinicia la animación
+                bola.classList.add('bola-nueva');
+            }
             document.getElementById('historial').innerHTML = bolas.slice(-6, -1).reverse()
                 .map(n => `<span>${Number(n)}</span>`).join('');
             document.getElementById('contador-bolas').innerText = `Ver todas las bolas (${bolas.length}/90)`;
@@ -412,6 +497,8 @@
 
             if (document.getElementById('game-screen').style.display !== 'block') return;
             init(numCartones, favoritos);
+            [...esperando.values()].forEach(terminar => terminar());
+            document.getElementById('respuesta').classList.add('hidden');
 
             if (habiaRonda) {
                 const aviso = document.getElementById('aviso-ronda');
@@ -750,14 +837,15 @@
                 alert('La línea ya fue validada en esta sala.');
                 return;
             }
-            db.ref(`Salas/${sala}/Avisos`).push({
+            const aviso = db.ref(`Salas/${sala}/Avisos`).push({
                 jugador: miNick,
                 tipo: tipo,
                 t: Date.now(),
                 ronda: ronda,
                 cartones: misCartones.map(m => m.map(fila => fila.filter(Boolean).map(celda => celda.v)))
             });
-            alert("¡" + tipo + " enviada!");
+            mostrarRespuesta(`📢 ${tipo}: comprobando... ¡mira la tele!`);
+            esperarRespuesta(tipo, aviso.key);
         }
 
         db.ref(`Salas/${sala}/Partida`).on('value', snap => {

@@ -25,7 +25,7 @@ public partial class MainPage : ContentPage
     private const string TextoSinConexion = "⚠️ Sin conexión: los móviles no reciben las bolas. Reintentando...";
 
     // Avisos pendientes de validar: se atienden de uno en uno, por orden de llegada
-    private readonly Queue<(string Nick, string Premio, JToken? Cartones)> _avisosPendientes = new();
+    private readonly Queue<(string Clave, string Nick, string Premio, JToken? Cartones)> _avisosPendientes = new();
     private readonly SemaphoreSlim _turnoDialogo = new(1, 1);
     private TaskCompletionSource<bool>? _victoriaTcs;
     private bool _procesandoAvisos;
@@ -39,6 +39,9 @@ public partial class MainPage : ContentPage
     private bool _partidaPorPublicar;
     private bool _publicandoPartida;
 
+    private readonly Confeti _confeti = new();
+    private readonly IDispatcherTimer _confetiTimer;
+
     private readonly FirebaseClient _fb = new FirebaseClient("https://bingov3-1ec3a-default-rtdb.europe-west1.firebasedatabase.app/");
 
     public MainPage(string idRecibido)
@@ -48,6 +51,15 @@ public partial class MainPage : ContentPage
         _timer = Dispatcher.CreateTimer();
         _timer.Interval = TimeSpan.FromSeconds(4);
         _timer.Tick += (s, e) => SacarBola();
+
+        ConfetiView.Drawable = _confeti;
+        _confetiTimer = Dispatcher.CreateTimer();
+        _confetiTimer.Interval = TimeSpan.FromMilliseconds(33);
+        _confetiTimer.Tick += (s, e) =>
+        {
+            if (!_confeti.Avanzar(0.033f)) _confetiTimer.Stop();
+            ConfetiView.Invalidate();
+        };
 
         if (BtnVel1 != null) BtnVel1.BackgroundColor = Color.FromArgb("#C648FF");
 
@@ -127,7 +139,7 @@ public partial class MainPage : ContentPage
                    MainThread.BeginInvokeOnMainThread(() => {
                        if (!_avisosVistos.Add(clave)) return;
                        if (ronda != null && ronda != _ronda.ToString()) return; // Aviso de una partida anterior
-                       _avisosPendientes.Enqueue((nick, premio, cartones));
+                       _avisosPendientes.Enqueue((clave, nick, premio, cartones));
                        _ = ProcesarAvisosAsync();
                    });
                }
@@ -151,21 +163,24 @@ public partial class MainPage : ContentPage
         {
             while (_avisosPendientes.TryDequeue(out var aviso))
             {
-                var (nick, premio, cartones) = aviso;
+                var (clave, nick, premio, cartones) = aviso;
                 NotificationLabel.Text = $"📢 {nick.ToUpper()} CANTA {premio} 📢";
                 await HablarAsync($"Atención, {nick} ha cantado {premio}");
 
-                string comprobacion = ComprobadorPremio.Comprobar(premio, cartones, _bolasSalidas);
+                var resultado = ComprobadorPremio.Comprobar(premio, cartones, _bolasSalidas);
                 string textoAlerta = (premio == "BINGO")
-                    ? $"🔥 ¡{nick} dice tener BINGO!\n{comprobacion}\n¿Lo das por bueno?"
-                    : $"⭐ {nick} dice tener LÍNEA.\n{comprobacion}\n¿La das por buena?";
+                    ? $"🔥 ¡{nick} dice tener BINGO!\n{resultado.Texto}\n¿Lo das por bueno?"
+                    : $"⭐ {nick} dice tener LÍNEA.\n{resultado.Texto}\n¿La das por buena?";
 
-                if (await MostrarValidacionPersonalizada(textoAlerta))
+                bool aceptado = await MostrarValidacionPersonalizada(textoAlerta);
+                _ = ResponderJugadorAsync(clave, aceptado, resultado);
+
+                if (aceptado)
                 {
                     if (premio == "LÍNEA")
                         DeshabilitarLinea();
 
-                    await MostrarAnimacionVictoria(nick, premio);
+                    await MostrarAnimacionVictoria(nick, premio, resultado);
                 }
             }
         }
@@ -178,6 +193,28 @@ public partial class MainPage : ContentPage
             // Solo sigue sacando bolas si no estaba en pausa
             if (_reanudarTrasAvisos)
                 _timer.Start();
+        }
+    }
+
+    // El móvil que ha cantado espera esta respuesta
+    private async Task ResponderJugadorAsync(string clave, bool aceptado, ResultadoPremio resultado)
+    {
+        string detalle = aceptado || resultado.Correcto != false ? string.Empty
+            : resultado.Faltan.Length <= 5 ? $"Te falta: {string.Join(", ", resultado.Faltan)}"
+            : $"Te faltan {resultado.Faltan.Length} números";
+
+        for (int intento = 0; intento < 5; intento++)
+        {
+            try
+            {
+                await _fb.Child("Salas").Child(_idSala).Child("Respuestas").Child(clave)
+                    .PutAsync(new { valido = aceptado, detalle });
+                return;
+            }
+            catch
+            {
+                await Task.Delay(2000);
+            }
         }
     }
 
@@ -209,7 +246,7 @@ public partial class MainPage : ContentPage
         _ = PublicarPartidaAsync();
     }
 
-    private async Task MostrarAnimacionVictoria(string nick, string premio)
+    private async Task MostrarAnimacionVictoria(string nick, string premio, ResultadoPremio resultado)
     {
         string premioLimpio = premio.ToUpper().Trim();
         VictoryMessage.Text = $"¡{nick.ToUpper()} ha ganado {(premioLimpio == "BINGO" ? "el BINGO" : "la LÍNEA")}!";
@@ -218,14 +255,72 @@ public partial class MainPage : ContentPage
         BtnNuevaPartida.IsVisible = (premioLimpio == "BINGO");
         BtnSeguirPartida.WidthRequest = (premioLimpio == "BINGO") ? 200 : 350;
 
+        PintarCartonGanador(resultado);
+
         var cerrada = new TaskCompletionSource<bool>();
         _victoriaTcs = cerrada;
         VictoryOverlay.IsVisible = true;
         VictoryOverlay.Opacity = 0;
+        _confeti.Lanzar(premioLimpio == "BINGO" ? 260 : 110);
+        _confetiTimer.Start();
+        Fanfarria.Sonar(premioLimpio == "BINGO");
         await VictoryOverlay.FadeTo(1, 500);
         _ = VictoryTitle.ScaleTo(1.2, 500).ContinueWith(t => MainThread.BeginInvokeOnMainThread(() => VictoryTitle.ScaleTo(1.0, 500)));
         await HablarAsync($"Felicidades {nick}!");
         await cerrada.Task; // El siguiente aviso espera a que se cierre esta pantalla
+    }
+
+    private void CerrarVictoria()
+    {
+        VictoryOverlay.IsVisible = false;
+        _confetiTimer.Stop();
+        _confeti.Parar();
+        _victoriaTcs?.TrySetResult(true);
+    }
+
+    private void PintarCartonGanador(ResultadoPremio resultado)
+    {
+        VictoryCartonGrid.Children.Clear();
+        VictoryCarton.IsVisible = resultado.Correcto == true;
+        if (resultado.Correcto != true)
+            return;
+
+        for (int fila = 0; fila < 3; fila++)
+        {
+            for (int col = 0; col < 9; col++)
+            {
+                int numero = resultado.Filas[fila].FirstOrDefault(n => Math.Min(n / 10, 8) == col);
+                bool premiado = resultado.Numeros.Contains(numero);
+                VictoryCartonGrid.Add(new Border
+                {
+                    StrokeThickness = 0,
+                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 8 },
+                    BackgroundColor = numero == 0 ? Color.FromArgb("#3A5163") : premiado ? Color.FromArgb("#FFD700") : Colors.White,
+                    Content = numero == 0 ? null : new Label
+                    {
+                        Text = numero.ToString(),
+                        TextColor = Colors.Black,
+                        FontSize = 28,
+                        FontAttributes = FontAttributes.Bold,
+                        HorizontalOptions = LayoutOptions.Center,
+                        VerticalOptions = LayoutOptions.Center
+                    }
+                }, col, fila);
+            }
+        }
+    }
+
+    private async Task AnimarBolaAsync(int n)
+    {
+        BolaBorder.CancelAnimations();
+        BolaBorder.BackgroundColor = ColoresBola.Para(n);
+        BolaBorder.TranslationX = -260;
+        BolaBorder.Rotation = -360;
+        BolaBorder.Scale = 0.6;
+        await Task.WhenAll(
+            BolaBorder.TranslateToAsync(0, 0, 650, Easing.CubicOut),
+            BolaBorder.RotateToAsync(0, 650, Easing.CubicOut),
+            BolaBorder.ScaleToAsync(1, 650, Easing.SpringOut));
     }
 
     private void MarcarTablero(int n)
@@ -256,13 +351,18 @@ public partial class MainPage : ContentPage
 
         BallCounterLabel.Text = $"Bolas: {_contadorBolas}/90";
         CurrentNumberLabel.Text = n.ToString();
+        string frase = FrasesCantor.Para(n);
+        FraseLabel.Text = FrasesCheck.IsChecked ? frase : string.Empty;
+        _ = AnimarBolaAsync(n);
         MarcarTablero(n);
         ActualizarHistorial(n);
 
         _ = PublicarPartidaAsync();
 
+        // En x1.5 y x2 la frase se lee pero no se dice: la voz se quedaría atrás
+        bool decirFrase = FrasesCheck.IsChecked && frase.Length > 0 && _timer.Interval >= TimeSpan.FromSeconds(4);
         if (VoicePicker.SelectedItem is Locale voz)
-            await HablarAsync(n.ToString(), new SpeechOptions { Locale = voz });
+            await HablarAsync(decirFrase ? $"{n}. {frase}" : n.ToString(), new SpeechOptions { Locale = voz });
     }
 
     // Envía el estado completo a los móviles y reintenta si falla la red
@@ -322,13 +422,12 @@ public partial class MainPage : ContentPage
         }
     }
 
-    private void OnCloseVictoryClicked(object sender, EventArgs e) { VictoryOverlay.IsVisible = false; _victoriaTcs?.TrySetResult(true); }
+    private void OnCloseVictoryClicked(object sender, EventArgs e) => CerrarVictoria();
 
     private void OnVictoryResetClicked(object sender, EventArgs e)
     {
-        VictoryOverlay.IsVisible = false;
         OnReiniciarClicked(null, EventArgs.Empty);
-        _victoriaTcs?.TrySetResult(true);
+        CerrarVictoria();
     }
 
     private async void OnReiniciarClicked(object? sender, EventArgs e)
@@ -358,6 +457,8 @@ public partial class MainPage : ContentPage
 
         BallCounterLabel.Text = "Bolas: 0/90";
         CurrentNumberLabel.Text = "--";
+        FraseLabel.Text = string.Empty;
+        BolaBorder.BackgroundColor = Color.FromArgb("#5CD1E6");
         NotificationLabel.Text = TextoEsperando;
         BallHistoryContainer.Children.Clear();
 
@@ -431,7 +532,8 @@ public partial class MainPage : ContentPage
                 HeightRequest = 55,
                 Content = new Label { Text = bola.ToString(), TextColor = Colors.Black, HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center, FontAttributes = FontAttributes.Bold, FontSize = 18 }
             };
-            if (bola == n) b.Stroke = Color.FromArgb("#C648FF");
+            b.Stroke = ColoresBola.Para(bola);
+            b.StrokeThickness = 6;
             BallHistoryContainer.Children.Add(b);
         }
     }
