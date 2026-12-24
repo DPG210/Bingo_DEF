@@ -4,8 +4,6 @@
     <meta charset="UTF-8">
     <title>Bingo Player</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-database-compat.js"></script>
     <style>
         :root {
             --dark: #08131c;
@@ -315,7 +313,11 @@
             <input type="text" id="nick-input" placeholder="Tu Nick" maxlength="14">
             <p style="margin-top: 0; color: #c8d6e5;">Elige tu dibujo</p>
             <div class="emojis" id="emojis"></div>
-            <button class="btn btn-bingo" onclick="entrar()">ENTRAR</button>
+            <button class="btn btn-bingo" id="btn-entrar" onclick="entrar()" disabled>CARGANDO...</button>
+            <div id="fallo-carga" class="hidden" role="alert">
+                <p>No termina de cargar. Mira si tienes internet y vuelve a probar.</p>
+                <button class="btn btn-secondary" onclick="location.reload()">REINTENTAR</button>
+            </div>
         </div>
     </div>
 
@@ -376,6 +378,30 @@
         <p id="info-player" style="color: #888; margin-top:15px;"></p>
     </div>
 
+    <!-- Lo primero: si algo falla al cargar, que se vea un mensaje y no una pantalla vacía -->
+    <script>
+        function falloCarga() {
+            if (!window.bingoListo) document.getElementById('fallo-carga').className = '';
+        }
+        window.addEventListener('error', falloCarga, true);
+        setTimeout(falloCarga, 10000);
+
+        // Algunos lectores de QR abren la web sin almacenamiento: se juega igual, sin recordar al recargar
+        try {
+            localStorage.setItem('bingo_prueba', '1');
+            localStorage.removeItem('bingo_prueba');
+        } catch (e) {
+            var memoria = Object.create({
+                getItem: function (k) { return Object.prototype.hasOwnProperty.call(this, k) ? this[k] : null; },
+                setItem: function (k, v) { this[k] = String(v); },
+                removeItem: function (k) { delete this[k]; }
+            });
+            Object.defineProperty(window, 'localStorage', { value: memoria, configurable: true });
+        }
+    </script>
+    <!-- Al final y desde la propia web: así la pantalla se pinta aunque esto tarde -->
+    <script src="lib/firebase-app-compat.js"></script>
+    <script src="lib/firebase-database-compat.js"></script>
     <script>
         const firebaseConfig = { databaseURL: "https://bingov3-1ec3a-default-rtdb.europe-west1.firebasedatabase.app/" };
         firebase.initializeApp(firebaseConfig);
@@ -938,6 +964,11 @@
             mostrarBolas([]);
             crearNieve();
             pintarEmojis();
+            window.bingoListo = true;
+            document.getElementById('fallo-carga').className = 'hidden';
+            const btnEntrar = document.getElementById('btn-entrar');
+            btnEntrar.disabled = false;
+            btnEntrar.innerText = 'ENTRAR';
             if (!miNick) {
                 mostrarLogin();
                 return;
