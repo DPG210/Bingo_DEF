@@ -148,6 +148,7 @@ public partial class MainPage : ContentPage
         bool esMovil = DeviceInfo.Current.Platform == DevicePlatform.Android || DeviceInfo.Current.Platform == DevicePlatform.iOS;
         BarraPestanas.IsVisible = esMovil;
         BtnElegirCartones.IsVisible = esMovil;
+        AjusteSonido.IsVisible = DeviceInfo.Current.Platform == DevicePlatform.Android;
         if (esMovil) CargarCartones();
         ActualizarNieve();
 
@@ -409,16 +410,17 @@ public partial class MainPage : ContentPage
         Grid.SetRow(BtnMarcador, compact ? 1 : 0);
         Grid.SetRow(BtnQR, compact ? 1 : 0);
 
-        AjustesGrid.RowDefinitions = compact ? [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto)] : [];
-        Grid.SetColumnSpan(VoicePicker, compact ? 3 : 1);
+        AjustesGrid.RowDefinitions = compact ? [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto)] : [];
+        Grid.SetColumnSpan(VoicePicker, compact ? 4 : 1);
         ColocarAjuste(AjusteFrases, compact, 1);
         ColocarAjuste(AjusteNavidad, compact, 2);
+        ColocarAjuste(AjusteSonido, compact, 3);
 
         static void ColocarAjuste(View ajuste, bool compact, int orden)
         {
             Grid.SetRow(ajuste, compact ? orden : 0);
             Grid.SetColumn(ajuste, compact ? 0 : orden);
-            Grid.SetColumnSpan(ajuste, compact ? 3 : 1);
+            Grid.SetColumnSpan(ajuste, compact ? 4 : 1);
         }
     }
 
@@ -471,6 +473,13 @@ public partial class MainPage : ContentPage
         else if (QRModal.IsVisible) QRModal.IsVisible = false;
         else MostrarPestana(false);
         return true;
+    }
+
+    private void OnSonidoMovilChanged(object? sender, CheckedChangedEventArgs e)
+    {
+#if ANDROID
+        Voz.SonidoPorMovil = e.Value;
+#endif
     }
 
     private void OnNavidadChanged(object? sender, CheckedChangedEventArgs e)

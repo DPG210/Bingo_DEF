@@ -152,7 +152,7 @@
                         <Border.Shadow>
                             <Shadow Brush="#000000" Offset="0,8" Radius="16" Opacity="0.28" />
                         </Border.Shadow>
-                        <Grid x:Name="AjustesGrid" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="20">
+                        <Grid x:Name="AjustesGrid" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="20">
                             <Picker x:Name="VoicePicker" ItemDisplayBinding="{Binding Name}" Title="Voz del Cantor" TextColor="White" TitleColor="#A3CED9" BackgroundColor="#0E1A24"/>
                             <HorizontalStackLayout x:Name="AjusteFrases" Grid.Column="1" Spacing="4" VerticalOptions="End">
                                 <CheckBox x:Name="FrasesCheck" IsChecked="True" Color="#C648FF" VerticalOptions="Center" SemanticProperties.Description="Frases del cantor"/>
@@ -161,6 +161,10 @@
                             <HorizontalStackLayout x:Name="AjusteNavidad" Grid.Column="2" Spacing="4" VerticalOptions="End">
                                 <CheckBox x:Name="NavidadCheck" CheckedChanged="OnNavidadChanged" Color="#C648FF" VerticalOptions="Center" SemanticProperties.Description="Tema de Navidad"/>
                                 <Label Text="Navidad" TextColor="#F3F7FA" VerticalOptions="Center"/>
+                            </HorizontalStackLayout>
+                            <HorizontalStackLayout x:Name="AjusteSonido" Grid.Column="3" IsVisible="False" Spacing="4" VerticalOptions="End">
+                                <CheckBox x:Name="SonidoMovilCheck" CheckedChanged="OnSonidoMovilChanged" Color="#C648FF" VerticalOptions="Center" SemanticProperties.Description="Sonido por el móvil, no por la tele"/>
+                                <Label Text="Sonido por el móvil, no por la tele" TextColor="#F3F7FA" VerticalOptions="Center"/>
                             </HorizontalStackLayout>
                         </Grid>
                     </Border>

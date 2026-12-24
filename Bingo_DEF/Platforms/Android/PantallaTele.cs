@@ -51,6 +51,7 @@ public sealed class PantallaTele : Java.Lang.Object, DisplayManager.IDisplayList
 
     private void Revisar()
     {
+        Voz.TeleConectada = _pantallas.GetDisplays()?.Length > 1; // También si la tele solo duplica el móvil
         var tele = _pantallas.GetDisplays(DisplayManager.DisplayCategoryPresentation)?.FirstOrDefault();
         if (tele?.DisplayId == _presentacion?.Display?.DisplayId)
             return;
@@ -77,6 +78,7 @@ public sealed class PantallaTele : Java.Lang.Object, DisplayManager.IDisplayList
     public void Cerrar()
     {
         _pantallas.UnregisterDisplayListener(this);
+        Voz.TeleConectada = false;
         Quitar();
     }
 

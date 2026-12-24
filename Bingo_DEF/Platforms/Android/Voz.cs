@@ -1,4 +1,6 @@
+using Android.Content;
 using Android.Media;
+using Android.Net.Wifi;
 using Android.OS;
 using Android.Speech.Tts;
 using AVoz = Android.Speech.Tts.Voice;
@@ -19,6 +21,25 @@ public static class Voz
     private static List<AVoz> _voces = new();
     private static AVoz? _voz;
     private static int _contador;
+
+    private static bool _teleConectada;
+    private static bool _sonidoPorMovil;
+    private static AudioTrack? _silencio;
+    private static WifiManager.WifiLock? _wifi;
+
+    /// <summary>Hay una tele por Miracast o cable.</summary>
+    public static bool TeleConectada
+    {
+        get => _teleConectada;
+        set { if (_teleConectada != value) { _teleConectada = value; PrepararConexion(); } }
+    }
+
+    /// <summary>Con la tele conectada, el sonido sale por el móvil. Útil si por Miracast llega a tirones.</summary>
+    public static bool SonidoPorMovil
+    {
+        get => _sonidoPorMovil;
+        set { if (_sonidoPorMovil != value) { _sonidoPorMovil = value; PrepararConexion(); } }
+    }
 
     /// <summary>Voces en español, las de España primero. Las instaladas en el móvil no usan internet.</summary>
     /// <param name="soloInstaladas">false para aceptar también las que van por internet.</param>
@@ -85,6 +106,7 @@ public static class Voz
                 reproductor.Error += (s, e) => { e.Handled = true; fin.TrySetResult(); };
                 reproductor.SetDataSource(archivo);
                 reproductor.Prepare();
+                if (TeleConectada && SonidoPorMovil) UsarAltavoz(reproductor);
                 reproductor.Start();
                 await Task.WhenAny(fin.Task, Task.Delay(reproductor.Duration + 1500));
                 reproductor.Release();
@@ -92,6 +114,68 @@ public static class Voz
         }
         catch { } // Sin sonido se puede seguir jugando
         finally { _turno.Release(); }
+    }
+
+    // Con la tele por Miracast: wifi sin ahorro de energía y canal de sonido siempre abierto,
+    // porque abrirlo y cerrarlo con cada bola da chasquidos
+    private static void PrepararConexion()
+    {
+        try
+        {
+            if (_teleConectada && _wifi is null)
+            {
+                var wifi = (WifiManager)Android.App.Application.Context.GetSystemService(Context.WifiService)!;
+                _wifi = wifi.CreateWifiLock(Android.Net.WifiMode.FullHighPerf, "bingo-tele");
+                _wifi?.Acquire();
+            }
+            else if (!_teleConectada && _wifi != null)
+            {
+                if (_wifi.IsHeld) _wifi.Release();
+                _wifi = null;
+            }
+        }
+        catch { _wifi = null; } // Es una ayuda: sin ella también funciona
+
+        try
+        {
+            bool abrir = _teleConectada && !_sonidoPorMovil;
+            if (abrir && _silencio is null) _silencio = CrearSilencio();
+            else if (!abrir && _silencio != null)
+            {
+                _silencio.Stop();
+                _silencio.Release();
+                _silencio = null;
+            }
+        }
+        catch { _silencio = null; }
+    }
+
+    // Un segundo de silencio que se repite sin parar
+    private static AudioTrack? CrearSilencio()
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(23)) return null;
+
+        const int frecuencia = 48000;
+        var vacio = new byte[frecuencia * 4];
+        var pista = new AudioTrack.Builder()
+            .SetAudioAttributes(new AudioAttributes.Builder().SetUsage(AudioUsageKind.Media)!.SetContentType(AudioContentType.Music)!.Build()!)
+            .SetAudioFormat(new AudioFormat.Builder().SetSampleRate(frecuencia)!.SetEncoding(Android.Media.Encoding.Pcm16bit)!.SetChannelMask(ChannelOut.Stereo)!.Build()!)
+            .SetBufferSizeInBytes(vacio.Length)
+            .SetTransferMode(AudioTrackMode.Static)
+            .Build();
+        pista.Write(vacio, 0, vacio.Length);
+        pista.SetLoopPoints(0, frecuencia, -1);
+        pista.Play();
+        return pista;
+    }
+
+    private static void UsarAltavoz(MediaPlayer reproductor)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(28)) return;
+
+        var audio = (AudioManager)Android.App.Application.Context.GetSystemService(Context.AudioService)!;
+        var altavoz = audio.GetDevices(GetDevicesTargets.Outputs)?.FirstOrDefault(d => d.Type == AudioDeviceType.BuiltinSpeaker);
+        if (altavoz != null) reproductor.SetPreferredDevice(altavoz);
     }
 
     private static async Task<TextToSpeech?> CrearMotorAsync()
