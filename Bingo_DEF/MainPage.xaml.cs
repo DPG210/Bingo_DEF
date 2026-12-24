@@ -71,6 +71,10 @@ public partial class MainPage : ContentPage
     private bool _enviandoTele;
     private readonly IDispatcherTimer _teleTimer;
     private bool _cerrada;
+#if ANDROID
+    private PantallaTele? _pantallaTele;
+    private readonly string _codigoPantalla = Random.Shared.Next(1000, 10000).ToString();
+#endif
 
     public MainPage(string idRecibido, PartidaGuardada? guardada = null)
     {
@@ -138,6 +142,10 @@ public partial class MainPage : ContentPage
         {
             AplicarLayoutResponsive();
             try { DeviceDisplay.Current.KeepScreenOn = true; } catch { } // Si se apaga, se para el juego
+#if ANDROID
+            if (_pantallaTele is null && Platform.CurrentActivity is { } actividad)
+                _pantallaTele = new PantallaTele(actividad, $"https://dpg210.github.io/bingo/tv/?codigo={_codigoPantalla}", OnSegundaPantalla);
+#endif
         };
     }
 
@@ -202,7 +210,30 @@ public partial class MainPage : ContentPage
         _confetiTimer.Stop();
         _escuchaAvisos?.Dispose();
         _escuchaJugadores?.Dispose();
+#if ANDROID
+        _pantallaTele?.Cerrar();
+#endif
     }
+
+#if ANDROID
+    private async void OnSegundaPantalla(bool conectada)
+    {
+        if (!conectada)
+        {
+            if (_codigoTele != _codigoPantalla) return;
+            _teleTimer.Stop();
+            _codigoTele = null;
+            BtnTele.Text = "📺 CONECTAR TELE";
+            _ = PublicarPartidaAsync();
+            return;
+        }
+
+        while (!_cerrada && !await EnlazarTeleAsync(_codigoPantalla))
+            await Task.Delay(3000);
+        BtnTele.Text = "📺 TELE CONECTADA";
+        _ = PublicarPartidaAsync();
+    }
+#endif
 
     private void RestaurarPantalla()
     {
@@ -236,6 +267,19 @@ public partial class MainPage : ContentPage
 
     private async void OnConectarTeleClicked(object? sender, EventArgs e)
     {
+#if ANDROID
+        const string sinNavegador = "Smart View, Miracast o cable";
+        string? modo = await DisplayActionSheetAsync("¿Cómo conectas la tele?", "Cancelar", null, "La tele tiene navegador (código)", sinNavegador);
+        if (modo is null or "Cancelar") return;
+        if (modo == sinNavegador)
+        {
+            await DisplayAlertAsync("Conectar tele",
+                "Con cable: enchúfalo y espera unos segundos.\n\nSin cable: busca tu tele en la pantalla que se abre ahora, o usa Smart View / Enviar pantalla en los ajustes rápidos. Después vuelve al bingo.\n\nLa tele enseñará solo el tablero. Si ves tu móvil duplicado, esa conexión no sirve: usa el código.", "Vale");
+            if (Platform.CurrentActivity is { } actividad) PantallaTele.AbrirAjustes(actividad);
+            return;
+        }
+
+#endif
         string anterior = Preferences.Get("codigo_tele", string.Empty);
         string? codigo = await DisplayPromptAsync("Conectar tele",
             "Abre en el navegador de la tele:\n\ndpg210.github.io/bingo/tv\n\ny escribe aquí el código que salga.",
