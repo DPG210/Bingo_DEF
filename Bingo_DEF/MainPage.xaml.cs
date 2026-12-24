@@ -63,10 +63,33 @@ public partial class MainPage : ContentPage
 
     private readonly FirebaseClient _fb = new FirebaseClient("https://bingov3-1ec3a-default-rtdb.europe-west1.firebasedatabase.app/");
 
-    public MainPage(string idRecibido)
+    // Tele conectada con un código: muestra la partida en bingo/tv
+    private string? _codigoTele;
+    private byte[]? _qrPng;
+    private object? _premioTele;
+    private string? _ultimoEstadoTele;
+    private bool _enviandoTele;
+    private readonly IDispatcherTimer _teleTimer;
+    private bool _cerrada;
+
+    public MainPage(string idRecibido, PartidaGuardada? guardada = null)
     {
         InitializeComponent();
         _idSala = idRecibido;
+        if (guardada != null)
+        {
+            _ronda = guardada.Ronda;
+            _bolasSalidas.AddRange(guardada.Bolas);
+            _bombo.RemoveAll(guardada.Bolas.Contains);
+            _contadorBolas = guardada.Bolas.Count;
+            _lineaHabilitada = !guardada.LineaCerrada;
+            _avisosVistos.UnionWith(guardada.AvisosVistos);
+            _codigoTele = guardada.CodigoTele;
+        }
+
+        _teleTimer = Dispatcher.CreateTimer();
+        _teleTimer.Interval = TimeSpan.FromMilliseconds(250);
+        _teleTimer.Tick += (s, e) => _ = ActualizarTeleAsync();
         _timer = Dispatcher.CreateTimer();
         _timer.Interval = TimeSpan.FromSeconds(4);
         _timer.Tick += (s, e) => SacarBola();
@@ -96,9 +119,12 @@ public partial class MainPage : ContentPage
         NavidadCheck.IsChecked = hoy.Month == 12 || (hoy.Month == 1 && hoy.Day <= 6);
 
         BuildBoard();
+        RestaurarPantalla();
         _ = CargarVoces();
         IniciarEscuchaJugadores();
-        _ = AbrirSalaEsperaAsync();
+        if (_bolasSalidas.Count == 0) _ = AbrirSalaEsperaAsync();
+        else _ = GenerarCodigoQR();
+        if (_codigoTele != null) _ = EnlazarTeleAsync(_codigoTele);
         IniciarEscuchaAvisos();
         _ = PublicarPartidaAsync();
 
@@ -167,10 +193,138 @@ public partial class MainPage : ContentPage
         }
     }
 
+    public void Cerrar()
+    {
+        _cerrada = true;
+        _timer.Stop();
+        _teleTimer.Stop();
+        _nieveTimer.Stop();
+        _confetiTimer.Stop();
+        _escuchaAvisos?.Dispose();
+        _escuchaJugadores?.Dispose();
+    }
+
+    private void RestaurarPantalla()
+    {
+        BallCounterLabel.Text = $"Bolas: {_contadorBolas}/90";
+        LineaStatusLabel.Text = "LÍNEA ya validada";
+        LineaStatusLabel.IsVisible = !_lineaHabilitada;
+
+        foreach (var bola in _bolasSalidas)
+        {
+            MarcarTablero(bola);
+            ActualizarHistorial(bola);
+        }
+
+        if (_bolasSalidas.Count > 0)
+        {
+            CurrentNumberLabel.Text = _bolasSalidas[^1].ToString();
+            BolaBorder.BackgroundColor = ColoresBola.Para(_bolasSalidas[^1]);
+            NotificationLabel.Text = TextoEsperando;
+        }
+    }
+
+    private void GuardarPartida() => new PartidaGuardada
+    {
+        Sala = _idSala,
+        Ronda = _ronda,
+        Bolas = _bolasSalidas.ToList(),
+        LineaCerrada = !_lineaHabilitada,
+        AvisosVistos = _avisosVistos.ToList(),
+        CodigoTele = _codigoTele
+    }.Guardar();
+
+    private async void OnConectarTeleClicked(object? sender, EventArgs e)
+    {
+        string anterior = Preferences.Get("codigo_tele", string.Empty);
+        string? codigo = await DisplayPromptAsync("Conectar tele",
+            "Abre en el navegador de la tele:\n\ndpg210.github.io/bingo/tv\n\ny escribe aquí el código que salga.",
+            "Conectar", "Cancelar", "1234", 4, Keyboard.Numeric, anterior);
+        codigo = codigo?.Trim();
+        if (string.IsNullOrEmpty(codigo))
+            return;
+
+        string? error = null;
+        try
+        {
+            var viva = await _fb.Child("Salas").Child("TV" + codigo).Child("Viva").OnceSingleAsync<JObject>();
+            if (viva is null) error = "No encuentro ninguna tele con ese código. ¿Está abierta la página?";
+        }
+        catch { error = "No hay conexión con la tele. Inténtalo otra vez."; }
+
+        if (error is null && !await EnlazarTeleAsync(codigo))
+            error = "No se pudo conectar. Inténtalo otra vez.";
+        if (error != null)
+        {
+            await DisplayAlertAsync("Conectar tele", error, "Vale");
+            return;
+        }
+
+        Preferences.Set("codigo_tele", codigo);
+        _ = PublicarPartidaAsync();
+    }
+
+    private async Task<bool> EnlazarTeleAsync(string codigo)
+    {
+        try
+        {
+            if (_qrPng is null) await GenerarCodigoQR();
+            await _fb.Child("Salas").Child("TV" + codigo).Child("Enlace").PutAsync(new
+            {
+                sala = _idSala,
+                t = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                enlace = EnlaceVisible,
+                qr = "data:image/png;base64," + Convert.ToBase64String(_qrPng!)
+            });
+
+            _codigoTele = codigo;
+            BtnTele.Text = $"📺 TELE {codigo} CONECTADA";
+            _ultimoEstadoTele = null;
+            _teleTimer.Start();
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private object EstadoTele() => new
+    {
+        tema = NavidadCheck.IsChecked ? "navidad" : "",
+        pantalla = VictoryOverlay.IsVisible ? "victoria" : MarcadorOverlay.IsVisible ? "marcador" : QRModal.IsVisible ? "qr" : "juego",
+        bolas = _bolasSalidas.ToArray(),
+        frase = FraseLabel.Text ?? "",
+        titulo = TableroTitulo.Text,
+        apunto = TableroTitulo.Text.StartsWith("😱"),
+        aviso = _procesandoAvisos && !VictoryOverlay.IsVisible ? NotificationLabel.Text : "",
+        jugadores = _jugadores.Values.Select(j => j.Etiqueta.Text).ToArray(),
+        premio = VictoryOverlay.IsVisible ? _premioTele : null,
+        marcador = MarcadorOverlay.IsVisible
+            ? _marcador.Clasificacion.Select(p => new { nombre = $"{p.Emoji} {p.Nick}", p.Bingos, p.Lineas, p.Puntos }).ToArray()
+            : null
+    };
+
+    // Compara varias veces por segundo y solo envía si algo ha cambiado
+    private async Task ActualizarTeleAsync()
+    {
+        if (_enviandoTele || _cerrada) return;
+
+        var estado = EstadoTele();
+        string texto = Newtonsoft.Json.JsonConvert.SerializeObject(estado);
+        if (texto == _ultimoEstadoTele) return;
+
+        _enviandoTele = true;
+        try
+        {
+            await _fb.Child("Salas").Child(_idSala).Child("Tele").PutAsync(estado);
+            _ultimoEstadoTele = texto;
+        }
+        catch { await Task.Delay(2000); }
+        finally { _enviandoTele = false; }
+    }
+
     // En pantallas estrechas los diálogos deben caber a lo ancho
     private void AjustarMedidas(bool compact)
     {
-        QRCodeImage.WidthRequest = QRCodeImage.HeightRequest = compact ? Math.Min(240, Width - 110) : 430;
+        QRCodeImage.WidthRequest = QRCodeImage.HeightRequest = compact ? Math.Min(215, Width - 110) : 430;
         SalaPanel.Padding = compact ? 16 : 30;
         SalaPanel.Spacing = compact ? 20 : 50;
         SalaTexto.WidthRequest = Math.Min(560, Width - 32);
@@ -285,7 +439,7 @@ public partial class MainPage : ContentPage
             }, _ => MainThread.BeginInvokeOnMainThread(async () =>
             {
                 await Task.Delay(3000);
-                IniciarEscuchaJugadores();
+                if (!_cerrada) IniciarEscuchaJugadores();
             }));
     }
 
@@ -444,7 +598,7 @@ public partial class MainPage : ContentPage
     private async Task AbrirSalaEsperaAsync()
     {
         BtnJugar.Text = _bolasSalidas.Count == 0 ? "¡A JUGAR!" : "VOLVER";
-        EnlaceLabel.Text = $"dpg210.github.io/bingo/?sala={_idSala}";
+        EnlaceLabel.Text = EnlaceVisible;
         QRModal.IsVisible = true;
         await GenerarCodigoQR();
     }
@@ -475,7 +629,7 @@ public partial class MainPage : ContentPage
                }
            }, _ => MainThread.BeginInvokeOnMainThread(async () => {
                await Task.Delay(3000);
-               IniciarEscuchaAvisos();
+               if (!_cerrada) IniciarEscuchaAvisos();
            }));
     }
 
@@ -520,6 +674,7 @@ public partial class MainPage : ContentPage
             _turnoDialogo.Release();
             _procesandoAvisos = false;
             NotificationLabel.Text = TextoEsperando;
+            GuardarPartida();
 
             // Solo sigue sacando bolas si no estaba en pausa
             if (_reanudarTrasAvisos)
@@ -593,6 +748,13 @@ public partial class MainPage : ContentPage
             _ => 350
         };
 
+        _premioTele = new
+        {
+            texto = VictoryMessage.Text,
+            emoji = VictoryEmoji.Text,
+            filas = resultado.Correcto == true ? resultado.Filas : [],
+            numeros = resultado.Numeros
+        };
         PintarCartonGanador(resultado);
 
         var cerrada = new TaskCompletionSource<bool>();
@@ -718,6 +880,7 @@ public partial class MainPage : ContentPage
     // Envía el estado completo a los móviles y reintenta si falla la red
     private async Task PublicarPartidaAsync()
     {
+        GuardarPartida();
         _partidaPorPublicar = true;
         if (_publicandoPartida)
             return;
@@ -725,7 +888,7 @@ public partial class MainPage : ContentPage
         _publicandoPartida = true;
         try
         {
-            while (_partidaPorPublicar)
+            while (_partidaPorPublicar && !_cerrada)
             {
                 _partidaPorPublicar = false;
                 try
@@ -735,7 +898,8 @@ public partial class MainPage : ContentPage
                         ronda = _ronda,
                         bolas = _bolasSalidas.ToArray(),
                         linea = !_lineaHabilitada,
-                        tema = NavidadCheck.IsChecked ? "navidad" : ""
+                        tema = NavidadCheck.IsChecked ? "navidad" : "",
+                        tele = _codigoTele != null || !BarraPestanas.IsVisible // En PC, la tele es la propia app
                     });
 
                     if (NotificationLabel.Text == TextoSinConexion)
@@ -820,6 +984,7 @@ public partial class MainPage : ContentPage
     }
 
     private string UrlSala => $"https://dpg210.github.io/bingo/?sala={_idSala}";
+    private string EnlaceVisible => $"dpg210.github.io/bingo/?sala={_idSala}";
 
     private async Task GenerarCodigoQR()
     {
@@ -832,6 +997,7 @@ public partial class MainPage : ContentPage
             using var img = surface.Snapshot();
             return img.Encode(SKEncodedImageFormat.Png, 100).ToArray();
         });
+        _qrPng = imageBytes;
         QRCodeImage.Source = ImageSource.FromStream(() => new MemoryStream(imageBytes));
     }
 

@@ -389,6 +389,7 @@
         const rondaKey = `bingo_ronda_${sala}`;
         let ronda = Number(localStorage.getItem(rondaKey)) || 1;
         let lineaGanada = false;
+        let hayTele = false;
         let misCartones = [];
         let ultimaBola = null;
         const EMOJIS = ['🎅', '🤶', '🦌', '⛄', '🦄', '🐶', '🐱', '🦁', '👑', '🍀'];
@@ -917,7 +918,7 @@
                 ronda: ronda,
                 cartones: numerosDeCartones()
             });
-            mostrarRespuesta(`📢 ${tipo}: comprobando... ¡mira la tele!`);
+            mostrarRespuesta(`📢 ${tipo}: comprobando...${hayTele ? ' ¡mira la tele!' : ''}`);
             esperarRespuesta(tipo, aviso.key);
         }
 
@@ -926,6 +927,7 @@
             if (!partida) return;
             if (partida.ronda !== ronda || localStorage.getItem(rondaKey) === null) cambiarRonda(partida.ronda);
             lineaGanada = !!partida.linea;
+            hayTele = !!partida.tele;
             document.body.classList.toggle('navidad', partida.tema === 'navidad');
             aplicarEstadoLinea();
             mostrarBolas(partida.bolas || []);

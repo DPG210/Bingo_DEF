@@ -202,9 +202,10 @@
                         <Label Text="Escanea el código con la cámara del móvil" TextColor="White" FontSize="22" HorizontalOptions="Center" HorizontalTextAlignment="Center"/>
                         <Label x:Name="EnlaceLabel" TextColor="#A7D8E8" FontSize="18" HorizontalOptions="Center"/>
                         <Label x:Name="JugadoresLabel" Text="Esperando jugadores..." TextColor="#5CD1E6" FontSize="24" FontAttributes="Bold" HorizontalOptions="Center" Margin="0,10,0,0"/>
-                        <FlexLayout x:Name="JugadoresPanel" Wrap="Wrap" JustifyContent="Center" AlignItems="Center" AlignContent="Start" MinimumHeightRequest="130"/>
+                        <FlexLayout x:Name="JugadoresPanel" Wrap="Wrap" JustifyContent="Center" AlignItems="Center" AlignContent="Start" MinimumHeightRequest="60"/>
                         <Button x:Name="BtnJugar" Text="¡A JUGAR!" Clicked="OnCloseQRClicked" BackgroundColor="#00D27B" TextColor="#06131A" FontSize="22" FontAttributes="Bold" CornerRadius="18" HeightRequest="64" WidthRequest="300" HorizontalOptions="Center"/>
                         <Button x:Name="BtnElegirCartones" IsVisible="False" Text="🎟️ ELEGIR MIS CARTONES" Clicked="OnElegirCartonesClicked" BackgroundColor="#C648FF" TextColor="White" FontAttributes="Bold" CornerRadius="18" HeightRequest="54" WidthRequest="300" HorizontalOptions="Center"/>
+                        <Button x:Name="BtnTele" Text="📺 CONECTAR TELE" Clicked="OnConectarTeleClicked" BackgroundColor="#1E5B6E" TextColor="White" FontAttributes="Bold" CornerRadius="18" HeightRequest="50" WidthRequest="300" HorizontalOptions="Center"/>
                     </VerticalStackLayout>
                 </StackLayout>
             </ScrollView>

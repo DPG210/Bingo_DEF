@@ -7,13 +7,26 @@ public partial class App : Application
         InitializeComponent();
     }
 
+    private MainPage? _partida;
+
     protected override Window CreateWindow(IActivationState? activationState)
     {
-        // 1. Generamos el ID automático de 6 caracteres al arrancar
-        string idNuevaSala = Guid.NewGuid().ToString("N").Substring(0, 6).ToUpper();
+        // Android puede recrear la ventana sin cerrar la app: la partida anterior deja de escuchar
+        _partida?.Cerrar();
+        _partida = null;
 
-        // 2. Cargamos directamente la MainPage pasando ese ID
-        // No usamos NavigationPage para que no haya barras superiores y sea pantalla completa
-        return new Window(new MainPage(idNuevaSala));
+        var guardada = PartidaGuardada.Cargar();
+        if (guardada is null)
+            return new Window(CrearPartida(null));
+
+        var ventana = new Window();
+        ventana.Page = new InicioPage(guardada, elegida => ventana.Page = CrearPartida(elegida));
+        return ventana;
+    }
+
+    private MainPage CrearPartida(PartidaGuardada? guardada)
+    {
+        string sala = guardada?.Sala ?? Guid.NewGuid().ToString("N").Substring(0, 6).ToUpper();
+        return _partida = new MainPage(sala, guardada);
     }
 }
