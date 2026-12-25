@@ -31,6 +31,7 @@ public partial class MainPage : ContentPage
     private bool _procesandoAvisos;
     private bool _reanudarTrasAvisos;
 
+    private readonly HashSet<string> _premiosDados = new(); // Quien canta dos veces el mismo premio puntúa una
     private readonly HashSet<string> _avisosVistos = new(); // Al reconectar, Firebase repite los antiguos
 
     // Estado de la partida que ven los móviles
@@ -91,6 +92,7 @@ public partial class MainPage : ContentPage
             _contadorBolas = guardada.Bolas.Count;
             _lineaHabilitada = !guardada.LineaCerrada;
             _avisosVistos.UnionWith(guardada.AvisosVistos);
+            _premiosDados.UnionWith(guardada.PremiosDados);
             _codigoTele = guardada.CodigoTele;
         }
 
@@ -127,6 +129,8 @@ public partial class MainPage : ContentPage
 
         TemaPicker.ItemsSource = Tema.Todos.Select(t => $"{t.Emoji} {t.Nombre}").ToList();
         TemaPicker.SelectedIndex = Array.IndexOf(Tema.Todos, TemaInicial());
+        FrasesPicker.ItemsSource = FrasesCantor.Todos.Select(p => p.Nombre).ToList();
+        FrasesPicker.SelectedIndex = Array.IndexOf(FrasesCantor.Todos, FrasesIniciales());
 
 #if ANDROID
         // Con cada animación Android vuelve a dibujar las sombras, y eso cortaba la voz
@@ -149,6 +153,7 @@ public partial class MainPage : ContentPage
         BtnElegirCartones.IsVisible = esMovil;
         AjusteSonido.IsVisible = BtnMusica.IsVisible = DeviceInfo.Current.Platform == DevicePlatform.Android;
         if (esMovil) CargarCartones();
+        else IniciarEscuchaReacciones();
         ActualizarNieve();
 
         SizeChanged += (_, _) => AplicarLayoutResponsive();
@@ -228,6 +233,7 @@ public partial class MainPage : ContentPage
         _confetiTimer.Stop();
         _escuchaAvisos?.Dispose();
         _escuchaJugadores?.Dispose();
+        _escuchaReacciones?.Dispose();
 #if ANDROID
         _pantallaTele?.Cerrar();
         Musica.Parar();
@@ -259,6 +265,7 @@ public partial class MainPage : ContentPage
         BallCounterLabel.Text = $"Bolas: {_contadorBolas}/90";
         LineaStatusLabel.Text = "LÍNEA ya validada";
         LineaStatusLabel.IsVisible = !_lineaHabilitada;
+        ActualizarRepetir();
 
         foreach (var bola in _bolasSalidas)
         {
@@ -281,6 +288,7 @@ public partial class MainPage : ContentPage
         Bolas = _bolasSalidas.ToList(),
         LineaCerrada = !_lineaHabilitada,
         AvisosVistos = _avisosVistos.ToList(),
+        PremiosDados = _premiosDados.ToList(),
         CodigoTele = _codigoTele
     }.Guardar();
 
@@ -363,6 +371,9 @@ public partial class MainPage : ContentPage
         premio = VictoryOverlay.IsVisible ? _premioTele : null,
         marcador = MarcadorOverlay.IsVisible
             ? _marcador.Clasificacion.Select(p => new { nombre = $"{p.Emoji} {p.Nick}", p.Bingos, p.Lineas, p.Puntos }).ToArray()
+            : null,
+        cierre = MarcadorOverlay.IsVisible && _cierreNoche
+            ? new { titulo = MarcadorTitulo.Text, texto = MarcadorSubtitulo.Text }
             : null
     };
 
@@ -396,6 +407,7 @@ public partial class MainPage : ContentPage
 
         MarcadorCaja.WidthRequest = Math.Min(760, Width - 8);
         MarcadorTitulo.FontSize = compact ? 23 : 42;
+        MarcadorScroll.MaximumHeightRequest = Math.Clamp(Height - 430, 160, 480);
         BtnVolverJuego.WidthRequest = compact ? 165 : 240;
         BtnBorrarMarcador.WidthRequest = compact ? 125 : 180;
 
@@ -417,7 +429,7 @@ public partial class MainPage : ContentPage
 
         AjustesGrid.RowDefinitions = compact ? [.. Enumerable.Range(0, 5).Select(_ => new RowDefinition(GridLength.Auto))] : [];
         Grid.SetColumnSpan(VoicePicker, compact ? 5 : 1);
-        ColocarAjuste(AjusteFrases, compact, 1);
+        ColocarAjuste(FrasesPicker, compact, 1);
         ColocarAjuste(TemaPicker, compact, 2);
         ColocarAjuste(AjusteSonido, compact, 3);
         ColocarAjuste(BtnMusica, compact, 4);
@@ -520,15 +532,35 @@ public partial class MainPage : ContentPage
         _ = PublicarPartidaAsync();
     }
 
+    private FrasesCantor.Paquete _frases = FrasesCantor.Todos[1];
+
+    // Como el tema: vale para esa noche. Así las picantes no aparecen solas otro día con niños delante
+    private static FrasesCantor.Paquete FrasesIniciales()
+    {
+        bool deHoy = Preferences.Get("frases_dia", "") == DateTime.Today.ToString("yyyyMMdd");
+        string id = deHoy ? Preferences.Get("frases", "clasicas") : "clasicas";
+        return FrasesCantor.Todos.FirstOrDefault(p => p.Id == id) ?? FrasesCantor.Todos[1];
+    }
+
+    private void OnFrasesChanged(object? sender, EventArgs e)
+    {
+        if (FrasesPicker.SelectedIndex < 0) return;
+        _frases = FrasesCantor.Todos[FrasesPicker.SelectedIndex];
+        Preferences.Set("frases", _frases.Id);
+        Preferences.Set("frases_dia", DateTime.Today.ToString("yyyyMMdd"));
+        PrepararSiguiente();
+    }
+
     private async void OnMusicaClicked(object? sender, EventArgs e)
     {
 #if ANDROID
         string elegir = $"Elegir canción para {_tema.Nombre}";
-        const string poner = "Poner música", parar = "Parar música", baja = "Volumen bajo", media = "Volumen medio", alta = "Volumen alto";
+        const string poner = "Poner música", parar = "Parar música", baja = "Volumen bajo", media = "Volumen medio", alta = "Volumen alto", otraApp = "Usar Spotify u otra app";
         var opciones = new List<string>();
         if (Musica.Sonando) opciones.AddRange([parar, baja, media, alta]);
         else if (Musica.Cancion(_tema) != null) opciones.Add(poner);
         opciones.Add(elegir);
+        opciones.Add(otraApp);
 
         string? opcion = await DisplayActionSheetAsync($"Música: {_tema.Emoji} {_tema.Nombre}", "Cerrar", null, [.. opciones]);
         switch (opcion)
@@ -537,6 +569,10 @@ public partial class MainPage : ContentPage
             case baja: Musica.Volumen = 0.15f; break;
             case media: Musica.Volumen = 0.3f; break;
             case alta: Musica.Volumen = 0.6f; break;
+            case otraApp:
+                Musica.Parar();
+                await DisplayAlertAsync("Música de otra app", "Pon la música en Spotify, YouTube Music u otra app y vuelve al bingo. Bajará sola cuando hable el cantor.", "Vale");
+                break;
         }
         if (opcion != poner && opcion != elegir) return;
 
@@ -577,6 +613,36 @@ public partial class MainPage : ContentPage
             {
                 await Task.Delay(3000);
                 if (!_cerrada) IniciarEscuchaJugadores();
+            }));
+    }
+
+    private IDisposable? _escuchaReacciones;
+    private int _reaccionActual;
+
+    private void IniciarEscuchaReacciones()
+    {
+        _escuchaReacciones?.Dispose();
+        var inicio = Environment.TickCount64;
+
+        _escuchaReacciones = _fb.Child("Salas").Child(_idSala).Child("Reacciones")
+            .AsObservable<JObject>()
+            .Subscribe(notif =>
+            {
+                // Al conectar, Firebase repite las antiguas
+                if (notif?.Object?["r"] is not { } reaccion || Environment.TickCount64 - inicio < 3000) return;
+                string texto = $"{reaccion}\n{notif.Object["emoji"]} {notif.Object["nick"]}";
+                MainThread.BeginInvokeOnMainThread(async () =>
+                {
+                    int esta = ++_reaccionActual;
+                    ReaccionLabel.Text = texto;
+                    ReaccionLabel.IsVisible = true;
+                    await Task.Delay(3500);
+                    if (esta == _reaccionActual) ReaccionLabel.IsVisible = false;
+                });
+            }, _ => MainThread.BeginInvokeOnMainThread(async () =>
+            {
+                await Task.Delay(10000);
+                if (!_cerrada) IniciarEscuchaReacciones();
             }));
     }
 
@@ -668,10 +734,84 @@ public partial class MainPage : ContentPage
                 : $"¡Atención! A {string.Join(" y a ", nicks)} les falta uno para el bingo");
     }
 
-    private void OnMarcadorClicked(object? sender, EventArgs e)
+    private bool _cierreNoche;
+
+    private void OnMarcadorClicked(object? sender, EventArgs e) => AbrirMarcador(cierre: false);
+
+    private void AbrirMarcador(bool cierre)
     {
+        var lista = _marcador.Clasificacion;
+        _cierreNoche = cierre && lista.Count > 0;
+        BtnDeshacer.IsVisible = !_cierreNoche && _premiosPorDeshacer.Count > 0;
+        BtnCierre.IsVisible = !_cierreNoche && lista.Count > 0;
+        MarcadorTitulo.Text = "🏆 MARCADOR DE LA NOCHE";
+        MarcadorSubtitulo.Text = "Bingo: 3 puntos · Línea: 1 punto";
+
+        if (_cierreNoche)
+        {
+            var primeros = Ganadores();
+            MarcadorTitulo.Text = primeros.Count switch
+            {
+                1 => $"👑 {primeros[0].Emoji} {primeros[0].Nick} GANA LA NOCHE",
+                <= 3 => $"👑 EMPATE: {string.Join(", ", primeros.Select(p => $"{p.Emoji} {p.Nick}"))}",
+                _ => $"👑 EMPATE ENTRE {primeros.Count}"
+            };
+            int premios = lista.Sum(p => p.Bingos + p.Lineas);
+            MarcadorSubtitulo.Text = (_marcador.Partidas > 0 ? $"{_marcador.Partidas} {(_marcador.Partidas == 1 ? "partida" : "partidas")} · " : "")
+                + $"{premios} {(premios == 1 ? "premio" : "premios")}";
+        }
+
         PintarMarcador();
         MarcadorOverlay.IsVisible = true;
+    }
+
+    private readonly Stack<(string Nick, string Emoji, string Premio, int Ronda, bool PrimerBingo)> _premiosPorDeshacer = new();
+
+    private async void OnDeshacerPremioClicked(object? sender, EventArgs e)
+    {
+        if (!_turnoDialogo.Wait(0)) return; // Ya hay otro diálogo abierto
+
+        try
+        {
+            if (!_premiosPorDeshacer.TryPeek(out var p)) return;
+            bool reabrir = p.Premio == "LÍNEA" && p.Ronda == _ronda
+                && _premiosDados.Count(x => x.EndsWith("|LÍNEA")) == 1;
+            if (!await MostrarValidacionPersonalizada($"¿Quitar {(p.Premio == "BINGO" ? "el BINGO" : "la LÍNEA")} a {p.Emoji} {p.Nick}?"
+                + (reabrir ? "\nLa línea se podrá volver a cantar." : "")))
+                return;
+
+            _premiosPorDeshacer.Pop();
+            _marcador.Restar(p.Nick, p.Premio == "BINGO", p.PrimerBingo);
+            if (p.Ronda == _ronda) _premiosDados.Remove($"{p.Emoji} {p.Nick}|{p.Premio}");
+            if (reabrir)
+            {
+                _lineaHabilitada = true;
+                LineaStatusLabel.IsVisible = false;
+                ActualizarTension();
+            }
+            _ = PublicarPartidaAsync();
+            AbrirMarcador(cierre: false);
+        }
+        finally { _turnoDialogo.Release(); }
+    }
+
+    private List<Puntuacion> Ganadores() =>
+        _marcador.Clasificacion.Where(p => p.Puntos == _marcador.Clasificacion[0].Puntos).ToList();
+
+    private async void OnCierreClicked(object? sender, EventArgs e)
+    {
+        if (_procesandoAvisos) return; // Hay un premio por validar, y podría cambiar al ganador
+
+        OnPauseClicked(this, e);
+        AbrirMarcador(cierre: true);
+        var nicks = Ganadores().Select(p => p.Nick).ToList();
+        await Fanfarria.Sonar(true, _tema.Id == "navidad");
+        await HablarAsync(nicks.Count switch
+        {
+            1 => $"¡{nicks[0]} gana la noche!",
+            <= 3 => $"¡Empate! Ganan la noche {string.Join(" y ", nicks)}",
+            _ => $"¡Empate entre {nicks.Count}!"
+        });
     }
 
     private void OnCerrarMarcadorClicked(object? sender, EventArgs e) => MarcadorOverlay.IsVisible = false;
@@ -685,7 +825,8 @@ public partial class MainPage : ContentPage
             if (await MostrarValidacionPersonalizada("¿Borrar todos los premios de la noche?"))
             {
                 _marcador.Borrar();
-                PintarMarcador();
+                _premiosPorDeshacer.Clear();
+                AbrirMarcador(cierre: false);
             }
         }
         finally { _turnoDialogo.Release(); }
@@ -784,6 +925,14 @@ public partial class MainPage : ContentPage
             while (_avisosPendientes.TryDequeue(out var aviso))
             {
                 var (clave, nick, emoji, premio, cartones) = aviso;
+                string premiado = $"{emoji} {nick}|{premio}";
+                if (_premiosDados.Contains(premiado))
+                {
+                    // Su móvil dejó de esperar y ha vuelto a cantar: se le confirma sin puntuar otra vez
+                    _ = ResponderJugadorAsync(clave, true, ComprobadorPremio.Comprobar(premio, cartones, _bolasSalidas));
+                    continue;
+                }
+
                 NotificationLabel.Text = $"📢 {nick.ToUpper()} CANTA {premio} 📢";
                 await HablarAsync($"Atención, {nick} ha cantado {premio}");
 
@@ -797,7 +946,10 @@ public partial class MainPage : ContentPage
 
                 if (aceptado)
                 {
-                    _marcador.Sumar(nick, emoji, premio == "BINGO");
+                    bool primerBingo = premio == "BINGO" && !_premiosDados.Any(p => p.EndsWith("|BINGO"));
+                    _premiosDados.Add(premiado);
+                    _marcador.Sumar(nick, emoji, premio == "BINGO", primerBingo);
+                    _premiosPorDeshacer.Push((nick, emoji, premio, _ronda, primerBingo));
                     if (premio == "LÍNEA")
                         DeshabilitarLinea();
 
@@ -1013,7 +1165,9 @@ public partial class MainPage : ContentPage
 
         BallCounterLabel.Text = $"Bolas: {_contadorBolas}/90";
         CurrentNumberLabel.Text = n.ToString();
-        FraseLabel.Text = FrasesCheck.IsChecked ? FrasesCantor.Para(n) : string.Empty;
+        FraseLabel.Text = FrasesCantor.Para(_frases, n);
+        FraseLabel.FontSize = FraseLabel.Text.Length > 45 ? 15 : 20;
+        ActualizarRepetir();
         _ = AnimarBolaAsync(n);
         MarcarTablero(n);
         ActualizarHistorial(n);
@@ -1024,9 +1178,7 @@ public partial class MainPage : ContentPage
 
         try
         {
-            // Sin voz elegida se usa la que tenga el dispositivo por defecto
-            var opciones = VoicePicker.SelectedItem is Locale voz ? new SpeechOptions { Locale = voz } : null;
-            var hablar = HablarAsync(TextoBola(n), opciones);
+            var hablar = HablarAsync(TextoBola(n), OpcionesVoz());
             PrepararSiguiente();
             await hablar.WaitAsync(TimeSpan.FromSeconds(20)); // Si la voz se cuelga, el juego sigue
 
@@ -1038,6 +1190,34 @@ public partial class MainPage : ContentPage
         catch (TimeoutException) { }
         finally { _cantando = false; }
 
+        await SacarPendienteAsync(ronda);
+    }
+
+    // Sin voz elegida se usa la que tenga el dispositivo por defecto
+    private SpeechOptions? OpcionesVoz() => VoicePicker.SelectedItem is Locale voz ? new SpeechOptions { Locale = voz } : null;
+
+    private void ActualizarRepetir()
+    {
+        BtnRepetir.IsEnabled = _bolasSalidas.Count > 0;
+        BtnRepetir.Opacity = BtnRepetir.IsEnabled ? 1 : 0.45;
+    }
+
+    private async void OnRepetirBolaClicked(object? sender, EventArgs e)
+    {
+        if (_bolasSalidas.Count == 0 || _cantando || _procesandoAvisos) return;
+
+        int ronda = _ronda;
+        _cantando = true; // La bola siguiente espera
+        try { await HablarAsync(TextoBola(_bolasSalidas[^1]), OpcionesVoz()).WaitAsync(TimeSpan.FromSeconds(20)); }
+        catch (TimeoutException) { }
+        finally { _cantando = false; }
+
+        await SacarPendienteAsync(ronda);
+    }
+
+    // La bola que tocaba mientras hablaba el cantor
+    private async Task SacarPendienteAsync(int ronda)
+    {
         if (!_bolaPendiente) return;
         await Task.Delay(300);
         if (!_bolaPendiente || !_timer.IsRunning || _cantando || ronda != _ronda) return;
@@ -1051,8 +1231,8 @@ public partial class MainPage : ContentPage
     // En x1.5 y x2 la frase se lee pero no se dice: la voz se quedaría atrás
     private string TextoBola(int n)
     {
-        string frase = FrasesCantor.Para(n);
-        return FrasesCheck.IsChecked && frase.Length > 0 && _timer.Interval >= TimeSpan.FromSeconds(4) ? $"{n}. {frase}" : n.ToString();
+        string frase = FrasesCantor.Para(_frases, n);
+        return frase.Length > 0 && _timer.Interval >= TimeSpan.FromSeconds(4) ? $"{n}. {frase}" : n.ToString();
     }
 
     private void PrepararSiguiente()
@@ -1135,7 +1315,7 @@ public partial class MainPage : ContentPage
 
     private async void OnReiniciarClicked(object? sender, EventArgs e)
     {
-        if (sender is Button b && b.Text == "RESET")
+        if (sender is Button)
         {
             if (!_turnoDialogo.Wait(0)) return; // Ya hay otro diálogo abierto
 
@@ -1151,6 +1331,9 @@ public partial class MainPage : ContentPage
         _bolaPendiente = false;
         _ronda++; // Misma sala: los móviles cambian de cartones sin volver a escanear el QR
         _bolasSalidas.Clear();
+        _premiosDados.Clear();
+        FrasesCantor.Reiniciar();
+        ActualizarRepetir();
         _lineaHabilitada = true;
         _bingoAnunciado.Clear();
         ActualizarTension();
@@ -1212,12 +1395,14 @@ public partial class MainPage : ContentPage
     }
 
     private async void OnGenerateQRClicked(object sender, EventArgs e) => await AbrirSalaEsperaAsync();
+    private void SetVel0_75(object sender, EventArgs e) { _timer.Interval = TimeSpan.FromSeconds(5.3); ActualizarEstiloBotonesVelocidad((Button)sender); }
     private void SetVel1(object sender, EventArgs e) { _timer.Interval = TimeSpan.FromSeconds(4); ActualizarEstiloBotonesVelocidad((Button)sender); }
     private void SetVel1_5(object sender, EventArgs e) { _timer.Interval = TimeSpan.FromSeconds(2.6); ActualizarEstiloBotonesVelocidad((Button)sender); }
     private void SetVel2(object sender, EventArgs e) { _timer.Interval = TimeSpan.FromSeconds(2); ActualizarEstiloBotonesVelocidad((Button)sender); }
 
     private void ActualizarEstiloBotonesVelocidad(Button botonActivo)
     {
+        BtnVel0_75.BackgroundColor = Color.FromArgb("#1E5B6E");
         BtnVel1.BackgroundColor = Color.FromArgb("#1E5B6E");
         BtnVel1_5.BackgroundColor = Color.FromArgb("#1E5B6E");
         BtnVel2.BackgroundColor = Color.FromArgb("#1E5B6E");

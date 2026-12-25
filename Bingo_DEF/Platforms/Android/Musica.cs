@@ -1,14 +1,19 @@
+using Android.Content;
 using Android.Media;
 
 namespace Bingo_DEF;
 
-/// <summary>Música de fondo con canciones del móvil, una por tema. Baja sola cuando habla el cantor.</summary>
+/// <summary>
+/// Música de fondo con canciones del móvil, una por tema. Baja sola cuando habla el cantor,
+/// igual que la de otras apps (Spotify, YouTube Music...).
+/// </summary>
 public static class Musica
 {
     private static readonly string _carpeta = Path.Combine(FileSystem.AppDataDirectory, "musica");
     private static MediaPlayer? _reproductor;
     private static bool _hablando;
     private static bool _enPausa;
+    private static AudioFocusRequestClass? _foco;
 
     public static float Volumen
     {
@@ -97,6 +102,23 @@ public static class Musica
     {
         _hablando = si;
         AplicarVolumen();
+        BajarOtrasApps(si);
+    }
+
+    // Android les baja el volumen mientras dura la petición
+    private static void BajarOtrasApps(bool si)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(26)) return;
+        try
+        {
+            var audio = (AudioManager)Android.App.Application.Context.GetSystemService(Context.AudioService)!;
+            _foco ??= new AudioFocusRequestClass.Builder(AudioFocus.GainTransientMayDuck)
+                .SetAudioAttributes(new AudioAttributes.Builder().SetUsage(AudioUsageKind.Media)!.SetContentType(AudioContentType.Speech)!.Build()!)
+                .Build();
+            if (si) audio.RequestAudioFocus(_foco!);
+            else audio.AbandonAudioFocusRequest(_foco!);
+        }
+        catch { } // Sin esto, la otra música solo suena más alta
     }
 
     /// <summary>Tele o altavoz del móvil, igual que la voz.</summary>

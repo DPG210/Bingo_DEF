@@ -50,8 +50,9 @@
                                     </Border>
                                 </Border>
                             </VerticalStackLayout>
-                            <Label x:Name="FraseLabel" Text="" TextColor="#FFD700" FontSize="20" FontAttributes="Bold" HeightRequest="54" WidthRequest="280" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" LineBreakMode="WordWrap" MaxLines="2"/>
+                            <Label x:Name="FraseLabel" Text="" TextColor="#FFD700" FontSize="20" FontAttributes="Bold" HeightRequest="66" WidthRequest="280" HorizontalTextAlignment="Center" VerticalTextAlignment="Center" LineBreakMode="WordWrap" MaxLines="3"/>
                             <Label x:Name="BallCounterLabel" Text="Bolas: 0/90" TextColor="#5CD1E6" FontSize="18" FontAttributes="Bold" HorizontalOptions="Center"/>
+                            <Button x:Name="BtnRepetir" Text="🔊 REPETIR BOLA" Clicked="OnRepetirBolaClicked" BackgroundColor="#1E5B6E" TextColor="White" FontAttributes="Bold" CornerRadius="14" HeightRequest="48" HorizontalOptions="Center"/>
                         </VerticalStackLayout>
                     </Border>
 
@@ -88,13 +89,16 @@
                         <Border.Shadow>
                             <Shadow Brush="#000000" Offset="0,8" Radius="16" Opacity="0.28" />
                         </Border.Shadow>
-                        <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto" RowSpacing="12" ColumnSpacing="10">
-                            <Button Grid.Row="0" Grid.Column="0" Text="INICIAR" BackgroundColor="#00D27B" Clicked="OnStartClicked" FontAttributes="Bold" CornerRadius="14" HeightRequest="46"/>
-                            <Button Grid.Row="0" Grid.Column="1" Text="PAUSA" BackgroundColor="#00A3FF" Clicked="OnPauseClicked" FontAttributes="Bold" CornerRadius="14" HeightRequest="46"/>
-                            <Button Grid.Row="0" Grid.Column="2" Text="RESET" BackgroundColor="#FF4B4B" Clicked="OnReiniciarClicked" FontAttributes="Bold" CornerRadius="14" HeightRequest="46"/>
-                            <Button x:Name="BtnVel1" Grid.Row="1" Grid.Column="0" Text="x1" Clicked="SetVel1" BackgroundColor="#C648FF" CornerRadius="14" HeightRequest="40"/>
-                            <Button x:Name="BtnVel1_5" Grid.Row="1" Grid.Column="1" Text="x1.5" Clicked="SetVel1_5" BackgroundColor="#1E5B6E" CornerRadius="14" HeightRequest="40"/>
-                            <Button x:Name="BtnVel2" Grid.Row="1" Grid.Column="2" Text="x2" Clicked="SetVel2" BackgroundColor="#1E5B6E" CornerRadius="14" HeightRequest="40"/>
+                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="12" ColumnSpacing="10">
+                            <Button Grid.Row="0" Grid.Column="0" Text="INICIAR" BackgroundColor="#00D27B" TextColor="#06131A" Clicked="OnStartClicked" FontAttributes="Bold" CornerRadius="14" HeightRequest="52"/>
+                            <Button Grid.Row="0" Grid.Column="1" Text="PAUSA" BackgroundColor="#00A3FF" TextColor="#06131A" Clicked="OnPauseClicked" FontAttributes="Bold" CornerRadius="14" HeightRequest="52"/>
+                            <Button Grid.Row="2" Grid.ColumnSpan="2" Text="EMPEZAR PARTIDA NUEVA" BackgroundColor="Transparent" BorderColor="#FF4B4B" BorderWidth="1" TextColor="#FF9C9C" Clicked="OnReiniciarClicked" CornerRadius="14" HeightRequest="46" Margin="0,8,0,0"/>
+                            <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnDefinitions="*,*,*,*" ColumnSpacing="8">
+                                <Button x:Name="BtnVel0_75" Text="x0.75" Clicked="SetVel0_75" BackgroundColor="#1E5B6E" Padding="4,0" CornerRadius="14" HeightRequest="46"/>
+                                <Button x:Name="BtnVel1" Grid.Column="1" Text="x1" Clicked="SetVel1" BackgroundColor="#C648FF" Padding="4,0" CornerRadius="14" HeightRequest="46"/>
+                                <Button x:Name="BtnVel1_5" Grid.Column="2" Text="x1.5" Clicked="SetVel1_5" BackgroundColor="#1E5B6E" Padding="4,0" CornerRadius="14" HeightRequest="46"/>
+                                <Button x:Name="BtnVel2" Grid.Column="3" Text="x2" Clicked="SetVel2" BackgroundColor="#1E5B6E" Padding="4,0" CornerRadius="14" HeightRequest="46"/>
+                            </Grid>
                         </Grid>
                     </Border>
                 </VerticalStackLayout>
@@ -154,10 +158,7 @@
                         </Border.Shadow>
                         <Grid x:Name="AjustesGrid" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="20">
                             <Picker x:Name="VoicePicker" ItemDisplayBinding="{Binding Name}" Title="Voz del Cantor" TextColor="White" TitleColor="#A3CED9" BackgroundColor="#0E1A24"/>
-                            <HorizontalStackLayout x:Name="AjusteFrases" Grid.Column="1" Spacing="4" VerticalOptions="End">
-                                <CheckBox x:Name="FrasesCheck" IsChecked="True" Color="#C648FF" VerticalOptions="Center" SemanticProperties.Description="Frases del cantor"/>
-                                <Label Text="Frases del cantor" TextColor="#F3F7FA" VerticalOptions="Center"/>
-                            </HorizontalStackLayout>
+                            <Picker x:Name="FrasesPicker" Grid.Column="1" Title="Frases del cantor" SelectedIndexChanged="OnFrasesChanged" TextColor="White" TitleColor="#A3CED9" BackgroundColor="#0E1A24" MinimumWidthRequest="190"/>
                             <Picker x:Name="TemaPicker" Grid.Column="2" Title="Tema" SelectedIndexChanged="OnTemaChanged" TextColor="White" TitleColor="#A3CED9" BackgroundColor="#0E1A24" MinimumWidthRequest="170"/>
                             <HorizontalStackLayout x:Name="AjusteSonido" Grid.Column="3" IsVisible="False" Spacing="4" VerticalOptions="End">
                                 <CheckBox x:Name="SonidoMovilCheck" CheckedChanged="OnSonidoMovilChanged" Color="#C648FF" VerticalOptions="Center" SemanticProperties.Description="Sonido por el móvil, no por la tele"/>
@@ -215,11 +216,13 @@
 
         <Grid x:Name="MarcadorOverlay" Grid.RowSpan="2" IsVisible="False" BackgroundColor="#F0081A22">
             <VerticalStackLayout x:Name="MarcadorCaja" HorizontalOptions="Center" VerticalOptions="Center" Spacing="16" Padding="24" WidthRequest="760">
-                <Label x:Name="MarcadorTitulo" Text="🏆 MARCADOR DE LA NOCHE" TextColor="#FFD700" FontSize="42" FontAttributes="Bold" HorizontalOptions="Center"/>
-                <Label Text="Bingo: 3 puntos · Línea: 1 punto" TextColor="#A7D8E8" FontSize="18" HorizontalOptions="Center"/>
-                <ScrollView MaximumHeightRequest="480">
+                <Label x:Name="MarcadorTitulo" Text="🏆 MARCADOR DE LA NOCHE" TextColor="#FFD700" FontSize="42" FontAttributes="Bold" HorizontalOptions="Center" HorizontalTextAlignment="Center"/>
+                <Label x:Name="MarcadorSubtitulo" Text="Bingo: 3 puntos · Línea: 1 punto" TextColor="#A7D8E8" FontSize="18" HorizontalOptions="Center"/>
+                <ScrollView x:Name="MarcadorScroll" MaximumHeightRequest="480">
                     <VerticalStackLayout x:Name="MarcadorPanel" Spacing="8"/>
                 </ScrollView>
+                <Button x:Name="BtnDeshacer" Text="DESHACER ÚLTIMO PREMIO" Clicked="OnDeshacerPremioClicked" BackgroundColor="#1E5B6E" TextColor="White" CornerRadius="14" HeightRequest="48" HorizontalOptions="Center"/>
+                <Button x:Name="BtnCierre" Text="👑 TERMINAR LA NOCHE" Clicked="OnCierreClicked" BackgroundColor="#FFD700" TextColor="#06131A" FontAttributes="Bold" CornerRadius="14" HeightRequest="52" HorizontalOptions="Center"/>
                 <HorizontalStackLayout Spacing="20" HorizontalOptions="Center">
                     <Button x:Name="BtnVolverJuego" Text="VOLVER AL JUEGO" Clicked="OnCerrarMarcadorClicked" BackgroundColor="#00D27B" TextColor="#06131A" FontAttributes="Bold" CornerRadius="14" HeightRequest="52" WidthRequest="240"/>
                     <Button x:Name="BtnBorrarMarcador" Text="PONER A CERO" Clicked="OnBorrarMarcadorClicked" BackgroundColor="#1E5B6E" TextColor="White" CornerRadius="14" HeightRequest="52" WidthRequest="180"/>
@@ -245,6 +248,9 @@
                 </VerticalStackLayout>
             </Border>
         </Grid>
+
+        <!-- En PC la tele es la propia app -->
+        <Label x:Name="ReaccionLabel" Grid.RowSpan="2" IsVisible="False" InputTransparent="True" FontSize="80" TextColor="White" FontAttributes="Bold" HorizontalOptions="Center" VerticalOptions="End" HorizontalTextAlignment="Center" Margin="0,0,0,40"/>
 
         <GraphicsView x:Name="NieveView" Grid.RowSpan="2" IsVisible="False" InputTransparent="True" BackgroundColor="Transparent"/>
     </Grid>

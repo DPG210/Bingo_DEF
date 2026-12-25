@@ -54,6 +54,18 @@
             "$otro": { ".validate": false }
           }
         },
+        "Reacciones": {
+          ".read": true,
+          "$id": {
+            ".write": "newData.exists() && (!data.exists() || now - data.child('t').val() > 3000)",
+            ".validate": "newData.hasChildren(['nick', 'emoji', 'r', 't'])",
+            "nick": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "emoji": { ".validate": "newData.isString() && newData.val().length <= 20" },
+            "r": { ".validate": "newData.isString() && newData.val().length <= 8" },
+            "t": { ".validate": "newData.val() === now" },
+            "$otro": { ".validate": false }
+          }
+        },
         "Respuestas": {
           "$clave": {
             ".read": true,

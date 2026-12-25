@@ -10,6 +10,7 @@ public sealed class PartidaGuardada
     public List<int> Bolas { get; set; } = new();
     public bool LineaCerrada { get; set; }
     public List<string> AvisosVistos { get; set; } = new();
+    public List<string> PremiosDados { get; set; } = new();
     public string? CodigoTele { get; set; }
     public DateTime Fecha { get; set; }
 
