@@ -158,7 +158,10 @@
                         </Border.Shadow>
                         <Grid x:Name="AjustesGrid" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="20">
                             <Picker x:Name="VoicePicker" ItemDisplayBinding="{Binding Name}" Title="Voz del Cantor" TextColor="White" TitleColor="#A3CED9" BackgroundColor="#0E1A24"/>
-                            <Picker x:Name="FrasesPicker" Grid.Column="1" Title="Frases del cantor" SelectedIndexChanged="OnFrasesChanged" TextColor="White" TitleColor="#A3CED9" BackgroundColor="#0E1A24" MinimumWidthRequest="190"/>
+                            <Grid x:Name="AjusteFrases" Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <Button Grid.Column="1" Text="NUESTRAS" Clicked="OnNuestrasFrasesClicked" BackgroundColor="#1E5B6E" TextColor="White" FontAttributes="Bold" CornerRadius="14" HeightRequest="48" VerticalOptions="End" SemanticProperties.Description="Escribir nuestras frases"/>
+                                <Picker x:Name="FrasesPicker" Title="Frases del cantor" SelectedIndexChanged="OnFrasesChanged" TextColor="White" TitleColor="#A3CED9" BackgroundColor="#0E1A24" MinimumWidthRequest="170"/>
+                            </Grid>
                             <Picker x:Name="TemaPicker" Grid.Column="2" Title="Tema" SelectedIndexChanged="OnTemaChanged" TextColor="White" TitleColor="#A3CED9" BackgroundColor="#0E1A24" MinimumWidthRequest="170"/>
                             <HorizontalStackLayout x:Name="AjusteSonido" Grid.Column="3" IsVisible="False" Spacing="4" VerticalOptions="End">
                                 <CheckBox x:Name="SonidoMovilCheck" CheckedChanged="OnSonidoMovilChanged" Color="#C648FF" VerticalOptions="Center" SemanticProperties.Description="Sonido por el móvil, no por la tele"/>
@@ -221,13 +224,34 @@
                 <ScrollView x:Name="MarcadorScroll" MaximumHeightRequest="480">
                     <VerticalStackLayout x:Name="MarcadorPanel" Spacing="8"/>
                 </ScrollView>
-                <Button x:Name="BtnDeshacer" Text="DESHACER ÚLTIMO PREMIO" Clicked="OnDeshacerPremioClicked" BackgroundColor="#1E5B6E" TextColor="White" CornerRadius="14" HeightRequest="48" HorizontalOptions="Center"/>
+                <HorizontalStackLayout Spacing="12" HorizontalOptions="Center">
+                    <Button x:Name="BtnHistorial" Text="📅 HISTORIAL" Clicked="OnHistorialClicked" BackgroundColor="#1E5B6E" TextColor="White" CornerRadius="14" HeightRequest="48" Padding="12,0"/>
+                    <Button x:Name="BtnDeshacer" Text="DESHACER PREMIO" Clicked="OnDeshacerPremioClicked" BackgroundColor="#1E5B6E" TextColor="White" CornerRadius="14" HeightRequest="48" Padding="12,0"/>
+                </HorizontalStackLayout>
                 <Button x:Name="BtnCierre" Text="👑 TERMINAR LA NOCHE" Clicked="OnCierreClicked" BackgroundColor="#FFD700" TextColor="#06131A" FontAttributes="Bold" CornerRadius="14" HeightRequest="52" HorizontalOptions="Center"/>
                 <HorizontalStackLayout Spacing="20" HorizontalOptions="Center">
                     <Button x:Name="BtnVolverJuego" Text="VOLVER AL JUEGO" Clicked="OnCerrarMarcadorClicked" BackgroundColor="#00D27B" TextColor="#06131A" FontAttributes="Bold" CornerRadius="14" HeightRequest="52" WidthRequest="240"/>
                     <Button x:Name="BtnBorrarMarcador" Text="PONER A CERO" Clicked="OnBorrarMarcadorClicked" BackgroundColor="#1E5B6E" TextColor="White" CornerRadius="14" HeightRequest="52" WidthRequest="180"/>
                 </HorizontalStackLayout>
             </VerticalStackLayout>
+        </Grid>
+
+        <Grid x:Name="FrasesOverlay" Grid.RowSpan="2" IsVisible="False" BackgroundColor="#081A22" Padding="16" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
+            <VerticalStackLayout Spacing="4">
+                <Label Text="NUESTRAS FRASES" TextColor="#FFD700" FontSize="24" FontAttributes="Bold" HorizontalOptions="Center"/>
+                <Label Text="El cantor las dirá junto a las del paquete elegido. Sin número, valen para cualquiera." TextColor="#A7D8E8" FontSize="15" HorizontalOptions="Center" HorizontalTextAlignment="Center"/>
+            </VerticalStackLayout>
+            <Grid Grid.Row="1" ColumnDefinitions="90,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="8" MaximumWidthRequest="700">
+                <Label Text="Número" TextColor="#A7D8E8"/>
+                <Label Grid.Column="1" Text="Frase" TextColor="#A7D8E8"/>
+                <Entry x:Name="FraseNumero" Grid.Row="1" Keyboard="Numeric" MaxLength="2" Placeholder="47" PlaceholderColor="#7F93A3" TextColor="White" BackgroundColor="#0E1A24" HorizontalTextAlignment="Center" SemanticProperties.Description="Número, opcional"/>
+                <Entry x:Name="FraseTexto" Grid.Row="1" Grid.Column="1" MaxLength="75" Placeholder="los que dice tener la tía Mari" PlaceholderColor="#7F93A3" TextColor="White" BackgroundColor="#0E1A24" Completed="OnAnadirFraseClicked" SemanticProperties.Description="Frase"/>
+                <Button Grid.Row="2" Grid.ColumnSpan="2" Text="AÑADIR" Clicked="OnAnadirFraseClicked" BackgroundColor="#00D27B" TextColor="#06131A" FontAttributes="Bold" CornerRadius="14" HeightRequest="48"/>
+            </Grid>
+            <ScrollView Grid.Row="2">
+                <VerticalStackLayout x:Name="FrasesPanel" Spacing="8" MaximumWidthRequest="700"/>
+            </ScrollView>
+            <Button Grid.Row="3" Text="VOLVER AL JUEGO" Clicked="OnCerrarFrasesClicked" BackgroundColor="#1E5B6E" TextColor="White" FontAttributes="Bold" CornerRadius="14" HeightRequest="52" MaximumWidthRequest="700"/>
         </Grid>
 
         <Grid x:Name="ValidationOverlay" Grid.RowSpan="2" IsVisible="False" BackgroundColor="Transparent">

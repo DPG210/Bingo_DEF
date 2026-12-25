@@ -129,6 +129,7 @@ public partial class MainPage : ContentPage
 
         TemaPicker.ItemsSource = Tema.Todos.Select(t => $"{t.Emoji} {t.Nombre}").ToList();
         TemaPicker.SelectedIndex = Array.IndexOf(Tema.Todos, TemaInicial());
+        FrasesCantor.CargarPropias(Path.Combine(FileSystem.AppDataDirectory, "frases.json"));
         FrasesPicker.ItemsSource = FrasesCantor.Todos.Select(p => p.Nombre).ToList();
         FrasesPicker.SelectedIndex = Array.IndexOf(FrasesCantor.Todos, FrasesIniciales());
 
@@ -370,10 +371,10 @@ public partial class MainPage : ContentPage
         jugadores = _jugadores.Values.Select(j => j.Etiqueta.Text).ToArray(),
         premio = VictoryOverlay.IsVisible ? _premioTele : null,
         marcador = MarcadorOverlay.IsVisible
-            ? _marcador.Clasificacion.Select(p => new { nombre = $"{p.Emoji} {p.Nick}", p.Bingos, p.Lineas, p.Puntos }).ToArray()
+            ? FilasMarcador.Select(p => new { nombre = $"{p.Emoji} {p.Nick}", p.Bingos, p.Lineas, p.Puntos }).ToArray()
             : null,
-        cierre = MarcadorOverlay.IsVisible && _cierreNoche
-            ? new { titulo = MarcadorTitulo.Text, texto = MarcadorSubtitulo.Text }
+        cierre = MarcadorOverlay.IsVisible && _vistaMarcador != VistaMarcador.Noche
+            ? new { titulo = MarcadorTitulo.Text, texto = MarcadorSubtitulo.Text, fiesta = _vistaMarcador == VistaMarcador.Cierre }
             : null
     };
 
@@ -429,7 +430,7 @@ public partial class MainPage : ContentPage
 
         AjustesGrid.RowDefinitions = compact ? [.. Enumerable.Range(0, 5).Select(_ => new RowDefinition(GridLength.Auto))] : [];
         Grid.SetColumnSpan(VoicePicker, compact ? 5 : 1);
-        ColocarAjuste(FrasesPicker, compact, 1);
+        ColocarAjuste(AjusteFrases, compact, 1);
         ColocarAjuste(TemaPicker, compact, 2);
         ColocarAjuste(AjusteSonido, compact, 3);
         ColocarAjuste(BtnMusica, compact, 4);
@@ -487,7 +488,8 @@ public partial class MainPage : ContentPage
     // El botón atrás de Android cerraría la app y se perdería la partida
     protected override bool OnBackButtonPressed()
     {
-        if (MarcadorOverlay.IsVisible) MarcadorOverlay.IsVisible = false;
+        if (FrasesOverlay.IsVisible) FrasesOverlay.IsVisible = false;
+        else if (MarcadorOverlay.IsVisible) MarcadorOverlay.IsVisible = false;
         else if (QRModal.IsVisible) QRModal.IsVisible = false;
         else MostrarPestana(false);
         return true;
@@ -549,6 +551,70 @@ public partial class MainPage : ContentPage
         Preferences.Set("frases", _frases.Id);
         Preferences.Set("frases_dia", DateTime.Today.ToString("yyyyMMdd"));
         PrepararSiguiente();
+    }
+
+    private int UltimaBola => _bolasSalidas.Count > 0 ? _bolasSalidas[^1] : 0;
+
+    private void OnNuestrasFrasesClicked(object? sender, EventArgs e)
+    {
+        PintarFrases();
+        FrasesOverlay.IsVisible = true;
+    }
+
+    private void OnCerrarFrasesClicked(object? sender, EventArgs e)
+    {
+        FraseTexto.Unfocus();
+        FraseNumero.Unfocus();
+        FrasesOverlay.IsVisible = false;
+        PrepararSiguiente();
+    }
+
+    private async void OnAnadirFraseClicked(object? sender, EventArgs e)
+    {
+        string texto = FraseTexto.Text?.Trim() ?? "", numero = FraseNumero.Text?.Trim() ?? "";
+        int n = 0;
+        string? error = texto.Length == 0 ? "Escribe la frase."
+            : numero.Length > 0 && (!int.TryParse(numero, out n) || n is < 1 or > 90) ? "El número tiene que ser del 1 al 90, o quedar vacío."
+            : null;
+        if (error != null)
+        {
+            await DisplayAlertAsync("Nuestras frases", error, "Vale");
+            return;
+        }
+
+        FrasesCantor.AñadirPropia(new(numero.Length > 0 ? n : null, texto), UltimaBola);
+        FraseTexto.Text = FraseNumero.Text = "";
+        PintarFrases();
+    }
+
+    private void PintarFrases()
+    {
+        FrasesPanel.Children.Clear();
+        if (FrasesCantor.Propias.Count == 0)
+            FrasesPanel.Children.Add(new Label
+            {
+                Text = "Todavía no hay ninguna. Empieza por la edad de alguien de la mesa.",
+                TextColor = Colors.White, FontSize = 18, HorizontalTextAlignment = TextAlignment.Center, Margin = 24
+            });
+
+        foreach (var frase in FrasesCantor.Propias.OrderBy(f => f.Numero ?? 100))
+        {
+            var quitar = new Button { Text = "QUITAR", BackgroundColor = Colors.Transparent, TextColor = Color.FromArgb("#FF9C9C"), HeightRequest = 48, Padding = new Thickness(8, 0) };
+            quitar.Clicked += (_, _) =>
+            {
+                FrasesCantor.QuitarPropia(frase, UltimaBola);
+                // Vuelve arriba: sirve para corregirla o si se ha quitado sin querer
+                FraseNumero.Text = frase.Numero?.ToString() ?? "";
+                FraseTexto.Text = frase.Texto;
+                PintarFrases();
+            };
+
+            var fila = new Grid { ColumnDefinitions = { new(44), new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 8, Padding = new Thickness(12, 4), BackgroundColor = Color.FromArgb("#17303D") };
+            fila.Add(new Label { Text = frase.Numero?.ToString() ?? "—", TextColor = Color.FromArgb("#FFD700"), FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center });
+            fila.Add(new Label { Text = frase.Texto, TextColor = Colors.White, FontSize = 17, VerticalOptions = LayoutOptions.Center }, 1);
+            fila.Add(quitar, 2);
+            FrasesPanel.Children.Add(fila);
+        }
     }
 
     private async void OnMusicaClicked(object? sender, EventArgs e)
@@ -734,35 +800,64 @@ public partial class MainPage : ContentPage
                 : $"¡Atención! A {string.Join(" y a ", nicks)} les falta uno para el bingo");
     }
 
-    private bool _cierreNoche;
+    private enum VistaMarcador { Noche, Cierre, Historial }
+    private VistaMarcador _vistaMarcador;
 
-    private void OnMarcadorClicked(object? sender, EventArgs e) => AbrirMarcador(cierre: false);
+    private IReadOnlyList<Puntuacion> FilasMarcador =>
+        _vistaMarcador == VistaMarcador.Historial ? _marcador.Total : _marcador.Clasificacion;
 
-    private void AbrirMarcador(bool cierre)
+    private void OnMarcadorClicked(object? sender, EventArgs e) => AbrirMarcador(VistaMarcador.Noche);
+
+    private void OnHistorialClicked(object? sender, EventArgs e) =>
+        AbrirMarcador(_vistaMarcador == VistaMarcador.Historial ? VistaMarcador.Noche : VistaMarcador.Historial);
+
+    private void AbrirMarcador(VistaMarcador vista)
     {
-        var lista = _marcador.Clasificacion;
-        _cierreNoche = cierre && lista.Count > 0;
-        BtnDeshacer.IsVisible = !_cierreNoche && _premiosPorDeshacer.Count > 0;
-        BtnCierre.IsVisible = !_cierreNoche && lista.Count > 0;
-        MarcadorTitulo.Text = "🏆 MARCADOR DE LA NOCHE";
-        MarcadorSubtitulo.Text = "Bingo: 3 puntos · Línea: 1 punto";
+        var noche = _marcador.Clasificacion;
+        if (vista == VistaMarcador.Cierre && noche.Count == 0) vista = VistaMarcador.Noche;
+        _vistaMarcador = vista;
 
-        if (_cierreNoche)
+        BtnHistorial.Text = vista == VistaMarcador.Historial ? "🏆 ESTA NOCHE" : "📅 HISTORIAL";
+        BtnDeshacer.IsVisible = vista == VistaMarcador.Noche && _premiosPorDeshacer.Count > 0;
+        BtnCierre.IsVisible = vista == VistaMarcador.Noche && noche.Count > 0;
+        BtnBorrarMarcador.IsVisible = vista != VistaMarcador.Historial;
+
+        switch (vista)
         {
-            var primeros = Ganadores();
-            MarcadorTitulo.Text = primeros.Count switch
-            {
-                1 => $"👑 {primeros[0].Emoji} {primeros[0].Nick} GANA LA NOCHE",
-                <= 3 => $"👑 EMPATE: {string.Join(", ", primeros.Select(p => $"{p.Emoji} {p.Nick}"))}",
-                _ => $"👑 EMPATE ENTRE {primeros.Count}"
-            };
-            int premios = lista.Sum(p => p.Bingos + p.Lineas);
-            MarcadorSubtitulo.Text = (_marcador.Partidas > 0 ? $"{_marcador.Partidas} {(_marcador.Partidas == 1 ? "partida" : "partidas")} · " : "")
-                + $"{premios} {(premios == 1 ? "premio" : "premios")}";
+            case VistaMarcador.Cierre:
+                MarcadorTitulo.Text = "👑 " + TextoGanadores(noche, " GANA LA NOCHE");
+                MarcadorSubtitulo.Text = (_marcador.Partidas > 0 ? Contar(_marcador.Partidas, "partida") + " · " : "")
+                    + Contar(noche.Sum(p => p.Bingos + p.Lineas), "premio");
+                break;
+            case VistaMarcador.Historial:
+                var noches = _marcador.Noches;
+                MarcadorTitulo.Text = "📅 HISTORIAL";
+                MarcadorSubtitulo.Text = noches.Count == 0 ? "Aquí quedarán los premios de cada noche"
+                    : $"{Contar(noches.Count, "noche")} · Desde el {Fecha(noches[^1].Noche)}";
+                break;
+            default:
+                MarcadorTitulo.Text = "🏆 MARCADOR DE LA NOCHE";
+                MarcadorSubtitulo.Text = "Bingo: 3 puntos · Línea: 1 punto";
+                break;
         }
 
         PintarMarcador();
         MarcadorOverlay.IsVisible = true;
+    }
+
+    private static string Contar(int n, string cosa) => $"{n} {cosa}{(n == 1 ? "" : "s")}";
+
+    private static string Fecha(DateTime dia) => dia.ToString("d MMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("es-ES"));
+
+    private static string TextoGanadores(IReadOnlyCollection<Puntuacion> lista, string gana)
+    {
+        var primeros = Marcador.Ganadores(lista);
+        return primeros.Count switch
+        {
+            1 => $"{primeros[0].Emoji} {primeros[0].Nick}{gana}",
+            <= 3 => $"EMPATE: {string.Join(", ", primeros.Select(p => $"{p.Emoji} {p.Nick}"))}",
+            _ => $"EMPATE ENTRE {primeros.Count}"
+        };
     }
 
     private readonly Stack<(string Nick, string Emoji, string Premio, int Ronda, bool PrimerBingo)> _premiosPorDeshacer = new();
@@ -790,21 +885,18 @@ public partial class MainPage : ContentPage
                 ActualizarTension();
             }
             _ = PublicarPartidaAsync();
-            AbrirMarcador(cierre: false);
+            AbrirMarcador(VistaMarcador.Noche);
         }
         finally { _turnoDialogo.Release(); }
     }
-
-    private List<Puntuacion> Ganadores() =>
-        _marcador.Clasificacion.Where(p => p.Puntos == _marcador.Clasificacion[0].Puntos).ToList();
 
     private async void OnCierreClicked(object? sender, EventArgs e)
     {
         if (_procesandoAvisos) return; // Hay un premio por validar, y podría cambiar al ganador
 
         OnPauseClicked(this, e);
-        AbrirMarcador(cierre: true);
-        var nicks = Ganadores().Select(p => p.Nick).ToList();
+        AbrirMarcador(VistaMarcador.Cierre);
+        var nicks = Marcador.Ganadores(_marcador.Clasificacion).Select(p => p.Nick).ToList();
         await Fanfarria.Sonar(true, _tema.Id == "navidad");
         await HablarAsync(nicks.Count switch
         {
@@ -822,11 +914,11 @@ public partial class MainPage : ContentPage
 
         try
         {
-            if (await MostrarValidacionPersonalizada("¿Borrar todos los premios de la noche?"))
+            if (await MostrarValidacionPersonalizada("¿Borrar todos los premios de esta noche? Tampoco quedarán en el historial."))
             {
                 _marcador.Borrar();
                 _premiosPorDeshacer.Clear();
-                AbrirMarcador(cierre: false);
+                AbrirMarcador(VistaMarcador.Noche);
             }
         }
         finally { _turnoDialogo.Release(); }
@@ -835,13 +927,14 @@ public partial class MainPage : ContentPage
     private void PintarMarcador()
     {
         MarcadorPanel.Children.Clear();
-        var lista = _marcador.Clasificacion;
+        var lista = FilasMarcador;
+        bool historial = _vistaMarcador == VistaMarcador.Historial;
 
         if (lista.Count == 0)
             MarcadorPanel.Children.Add(new Label
             {
                 Text = "Todavía no ha ganado nadie. ¡A por la primera línea!",
-                TextColor = Colors.White, FontSize = 22, HorizontalOptions = LayoutOptions.Center, Margin = 30
+                TextColor = Colors.White, FontSize = 22, HorizontalOptions = LayoutOptions.Center, HorizontalTextAlignment = TextAlignment.Center, Margin = 30
             });
 
         foreach (var p in lista)
@@ -858,7 +951,7 @@ public partial class MainPage : ContentPage
 
             Poner(medalla, 0, Colors.White, LayoutOptions.Center);
             Poner($"{p.Emoji} {p.Nick}", 1, Colors.White, LayoutOptions.Start);
-            Poner($"👑 {p.Bingos}   ⭐ {p.Lineas}", 2, Color.FromArgb("#A7D8E8"), LayoutOptions.End);
+            Poner((historial ? $"🏆 {p.NochesGanadas}  " : "") + $"👑 {p.Bingos}   ⭐ {p.Lineas}", 2, Color.FromArgb("#A7D8E8"), LayoutOptions.End);
             Poner($"{p.Puntos} pt", 3, Color.FromArgb("#FFD700"), LayoutOptions.End);
 
             MarcadorPanel.Children.Add(new Border
@@ -870,6 +963,14 @@ public partial class MainPage : ContentPage
                 Content = fila
             });
         }
+
+        if (!historial) return;
+        foreach (var noche in _marcador.Noches)
+            MarcadorPanel.Children.Add(new Label
+            {
+                Text = $"{Fecha(noche.Noche)}: {TextoGanadores(noche.Lista, "")} ({noche.Lista.Max(p => p.Puntos)} pt)",
+                TextColor = Color.FromArgb("#A7D8E8"), FontSize = 16, Margin = new Thickness(18, 4)
+            });
     }
 
     private async Task AbrirSalaEsperaAsync()

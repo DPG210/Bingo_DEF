@@ -1,3 +1,5 @@
+using Newtonsoft.Json;
+
 namespace Bingo_DEF;
 
 /// <summary>
@@ -214,10 +216,56 @@ public static class FrasesCantor
         new("chistes", "Chistes malos", [], Chistes),
         new("picantes", "Picantes (+18)", Picantes, PicantesSueltas),
         new("mezcla", "Todo mezclado (+18)", [], []),
+        new(SoloPropias, "Solo las nuestras", [], []),
     ];
 
     private static readonly Dictionary<(string, int), string> _dichas = new();
     private static readonly Dictionary<string, List<string>> _porDecir = new();
+
+    private const string SoloPropias = "propias";
+
+    /// <param name="Numero">null si vale para cualquier número.</param>
+    public sealed record Propia(int? Numero, string Texto);
+
+    private static readonly List<Propia> _propias = new();
+    private static string? _archivo;
+
+    /// <summary>Las escritas en la app. Se mezclan con el paquete elegido y mandan sobre él.</summary>
+    public static IReadOnlyList<Propia> Propias => _propias;
+
+    public static void CargarPropias(string archivo)
+    {
+        _archivo = archivo;
+        _propias.Clear();
+        if (!File.Exists(archivo)) return;
+        try { _propias.AddRange(JsonConvert.DeserializeObject<List<Propia>>(File.ReadAllText(archivo))!); }
+        catch { try { File.Move(archivo, archivo + ".roto", true); } catch { } } // Se aparta en vez de escribir encima
+    }
+
+    /// <param name="ultimaBola">Conserva su frase, por si se repite.</param>
+    public static void AñadirPropia(Propia frase, int ultimaBola)
+    {
+        _propias.Add(frase);
+        GuardarPropias(ultimaBola);
+    }
+
+    public static void QuitarPropia(Propia frase, int ultimaBola)
+    {
+        _propias.Remove(frase);
+        GuardarPropias(ultimaBola);
+    }
+
+    private static void GuardarPropias(int ultimaBola)
+    {
+        _porDecir.Remove(SoloPropias);
+        foreach (var clave in _dichas.Keys.Where(k => k.Item2 != ultimaBola).ToList()) _dichas.Remove(clave);
+        try
+        {
+            File.WriteAllText(_archivo + ".tmp", JsonConvert.SerializeObject(_propias));
+            File.Move(_archivo + ".tmp", _archivo!, true);
+        }
+        catch { } // Valen hasta cerrar la app
+    }
 
     /// <summary>La misma para cada bola durante toda la partida: se prepara antes de que salga y se puede repetir.</summary>
     public static string Para(Paquete paquete, int numero)
@@ -232,6 +280,16 @@ public static class FrasesCantor
 
     private static string Elegir(Paquete paquete, int numero)
     {
+        if (paquete.Id == "") return string.Empty;
+
+        var suyas = _propias.Where(p => p.Numero == numero).ToArray();
+        if (suyas.Length > 0) return suyas[Random.Shared.Next(suyas.Length)].Texto;
+
+        // Las nuestras sin número: una de cada cuatro bolas, o la mitad si solo se quieren esas
+        var sueltas = _propias.Where(p => p.Numero is null).Select(p => p.Texto).ToArray();
+        if (sueltas.Length > 0 && Random.Shared.Next(paquete.Id == SoloPropias ? 2 : 4) == 0)
+            return DeLaBolsa(SoloPropias, sueltas);
+
         if (paquete.Id == "mezcla")
         {
             var conFrases = Todos.Where(p => p.PorNumero.Count + p.Sueltas.Length > 0).ToArray();
@@ -241,12 +299,17 @@ public static class FrasesCantor
         if (paquete.PorNumero.TryGetValue(numero, out var propia)) return propia;
         if (paquete.Sueltas.Length == 0 || Random.Shared.Next(2) == 0) return string.Empty;
 
-        // No se repite ninguna hasta que han salido todas
-        if (!_porDecir.TryGetValue(paquete.Id, out var quedan) || quedan.Count == 0)
+        return DeLaBolsa(paquete.Id, paquete.Sueltas);
+    }
+
+    // No se repite ninguna hasta que han salido todas
+    private static string DeLaBolsa(string id, string[] frases)
+    {
+        if (!_porDecir.TryGetValue(id, out var quedan) || quedan.Count == 0)
         {
-            quedan = [.. paquete.Sueltas];
+            quedan = [.. frases];
             Random.Shared.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(quedan));
-            _porDecir[paquete.Id] = quedan;
+            _porDecir[id] = quedan;
         }
         string frase = quedan[^1];
         quedan.RemoveAt(quedan.Count - 1);
