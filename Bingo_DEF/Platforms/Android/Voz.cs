@@ -106,14 +106,19 @@ public static class Voz
                 reproductor.Error += (s, e) => { e.Handled = true; fin.TrySetResult(); };
                 reproductor.SetDataSource(archivo);
                 reproductor.Prepare();
-                if (TeleConectada && SonidoPorMovil) UsarAltavoz(reproductor);
+                ElegirSalida(reproductor);
+                Musica.Hablando(true);
                 reproductor.Start();
                 await Task.WhenAny(fin.Task, Task.Delay(reproductor.Duration + 1500));
                 reproductor.Release();
             });
         }
         catch { } // Sin sonido se puede seguir jugando
-        finally { _turno.Release(); }
+        finally
+        {
+            Musica.Hablando(false);
+            _turno.Release();
+        }
     }
 
     // Con la tele por Miracast: wifi sin ahorro de energía y canal de sonido siempre abierto,
@@ -148,6 +153,8 @@ public static class Voz
             }
         }
         catch { _silencio = null; }
+
+        Musica.CambiarSalida();
     }
 
     // Un segundo de silencio que se repite sin parar
@@ -169,9 +176,15 @@ public static class Voz
         return pista;
     }
 
-    private static void UsarAltavoz(MediaPlayer reproductor)
+    public static void ElegirSalida(MediaPlayer reproductor)
     {
         if (!OperatingSystem.IsAndroidVersionAtLeast(28)) return;
+        if (!TeleConectada || !SonidoPorMovil)
+        {
+            // La que elija Android: tele, Bluetooth, auriculares... Solo si antes se forzó otra
+            if (reproductor.PreferredDevice != null) reproductor.SetPreferredDevice(null);
+            return;
+        }
 
         var audio = (AudioManager)Android.App.Application.Context.GetSystemService(Context.AudioService)!;
         var altavoz = audio.GetDevices(GetDevicesTargets.Outputs)?.FirstOrDefault(d => d.Type == AudioDeviceType.BuiltinSpeaker);

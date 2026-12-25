@@ -125,9 +125,8 @@ public partial class MainPage : ContentPage
             NieveView.Invalidate();
         };
 
-        // Del 1 de diciembre al 6 de enero se activa solo
-        var hoy = DateTime.Today;
-        NavidadCheck.IsChecked = hoy.Month == 12 || (hoy.Month == 1 && hoy.Day <= 6);
+        TemaPicker.ItemsSource = Tema.Todos.Select(t => $"{t.Emoji} {t.Nombre}").ToList();
+        TemaPicker.SelectedIndex = Array.IndexOf(Tema.Todos, TemaInicial());
 
 #if ANDROID
         // Con cada animación Android vuelve a dibujar las sombras, y eso cortaba la voz
@@ -148,7 +147,7 @@ public partial class MainPage : ContentPage
         bool esMovil = DeviceInfo.Current.Platform == DevicePlatform.Android || DeviceInfo.Current.Platform == DevicePlatform.iOS;
         BarraPestanas.IsVisible = esMovil;
         BtnElegirCartones.IsVisible = esMovil;
-        AjusteSonido.IsVisible = DeviceInfo.Current.Platform == DevicePlatform.Android;
+        AjusteSonido.IsVisible = BtnMusica.IsVisible = DeviceInfo.Current.Platform == DevicePlatform.Android;
         if (esMovil) CargarCartones();
         ActualizarNieve();
 
@@ -159,7 +158,11 @@ public partial class MainPage : ContentPage
             try { DeviceDisplay.Current.KeepScreenOn = true; } catch { } // Si se apaga, se para el juego
 #if ANDROID
             if (_pantallaTele is null && Platform.CurrentActivity is { } actividad)
+            {
+                Window.Stopped += (_, _) => Musica.Pausar(true);
+                Window.Resumed += (_, _) => Musica.Pausar(false);
                 _pantallaTele = new PantallaTele(actividad, $"https://dpg210.github.io/bingo/tv/?codigo={_codigoPantalla}", OnSegundaPantalla);
+            }
 #endif
         };
     }
@@ -227,6 +230,7 @@ public partial class MainPage : ContentPage
         _escuchaJugadores?.Dispose();
 #if ANDROID
         _pantallaTele?.Cerrar();
+        Musica.Parar();
 #endif
     }
 
@@ -347,7 +351,8 @@ public partial class MainPage : ContentPage
 
     private object EstadoTele() => new
     {
-        tema = NavidadCheck.IsChecked ? "navidad" : "",
+        tema = _tema.Id,
+        estilo = _tema.Estilo,
         pantalla = VictoryOverlay.IsVisible ? "victoria" : MarcadorOverlay.IsVisible ? "marcador" : QRModal.IsVisible ? "qr" : "juego",
         bolas = _bolasSalidas.ToArray(),
         frase = FraseLabel.Text ?? "",
@@ -410,17 +415,18 @@ public partial class MainPage : ContentPage
         Grid.SetRow(BtnMarcador, compact ? 1 : 0);
         Grid.SetRow(BtnQR, compact ? 1 : 0);
 
-        AjustesGrid.RowDefinitions = compact ? [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto)] : [];
-        Grid.SetColumnSpan(VoicePicker, compact ? 4 : 1);
+        AjustesGrid.RowDefinitions = compact ? [.. Enumerable.Range(0, 5).Select(_ => new RowDefinition(GridLength.Auto))] : [];
+        Grid.SetColumnSpan(VoicePicker, compact ? 5 : 1);
         ColocarAjuste(AjusteFrases, compact, 1);
-        ColocarAjuste(AjusteNavidad, compact, 2);
+        ColocarAjuste(TemaPicker, compact, 2);
         ColocarAjuste(AjusteSonido, compact, 3);
+        ColocarAjuste(BtnMusica, compact, 4);
 
         static void ColocarAjuste(View ajuste, bool compact, int orden)
         {
             Grid.SetRow(ajuste, compact ? orden : 0);
             Grid.SetColumn(ajuste, compact ? 0 : orden);
-            Grid.SetColumnSpan(ajuste, compact ? 4 : 1);
+            Grid.SetColumnSpan(ajuste, compact ? 5 : 1);
         }
     }
 
@@ -447,7 +453,7 @@ public partial class MainPage : ContentPage
     // En el móvil solo nieva hasta la primera bola: durante el juego gasta mucho y molesta a la voz
     private void ActualizarNieve()
     {
-        bool nieva = NavidadCheck.IsChecked && !CartonesWeb.IsVisible && !(BarraPestanas.IsVisible && _contadorBolas > 0);
+        bool nieva = _tema.Cae.Length > 0 && !CartonesWeb.IsVisible && !(BarraPestanas.IsVisible && _contadorBolas > 0);
         NieveView.IsVisible = nieva;
         if (nieva) _nieveTimer.Start();
         else _nieveTimer.Stop();
@@ -482,17 +488,74 @@ public partial class MainPage : ContentPage
 #endif
     }
 
-    private void OnNavidadChanged(object? sender, CheckedChangedEventArgs e)
+    private Tema _tema = Tema.Todos[0];
+
+    // Lo elegido vale para esa noche; otro día manda la fecha
+    private static Tema TemaInicial()
     {
-        bool navidad = e.Value;
-        Fondo1.Color = Color.FromArgb(navidad ? "#2B0710" : "#06131A");
-        Fondo2.Color = Color.FromArgb(navidad ? "#6B1420" : "#0B3948");
-        Fondo3.Color = Color.FromArgb(navidad ? "#0F4A2C" : "#173F52");
+        string hoy = DateTime.Today.ToString("yyyyMMdd");
+        if (Preferences.Get("tema_dia", "") == hoy && Tema.Todos.FirstOrDefault(t => t.Id == Preferences.Get("tema", "")) is { } elegido)
+            return elegido;
+        return Tema.DeHoy(DateTime.Today);
+    }
+
+    private void OnTemaChanged(object? sender, EventArgs e)
+    {
+        if (TemaPicker.SelectedIndex < 0) return;
+        _tema = Tema.Todos[TemaPicker.SelectedIndex];
+        Preferences.Set("tema", _tema.Id);
+        Preferences.Set("tema_dia", DateTime.Today.ToString("yyyyMMdd"));
+
+        Fondo1.Color = Color.FromArgb(_tema.Fondo[0]);
+        Fondo2.Color = Color.FromArgb(_tema.Fondo[1]);
+        Fondo3.Color = Color.FromArgb(_tema.Fondo[2]);
+        BolaEnganche.IsVisible = _tema.Id == "navidad";
+        _nieve.Cambiar(_tema);
         ActualizarTension();
-        BolaEnganche.IsVisible = navidad;
         ActualizarNieve();
+#if ANDROID
+        if (Musica.Activa) Musica.Poner(_tema); // Sin canción se queda en silencio, y sigue al volver a un tema que tenga
+#endif
 
         _ = PublicarPartidaAsync();
+    }
+
+    private async void OnMusicaClicked(object? sender, EventArgs e)
+    {
+#if ANDROID
+        string elegir = $"Elegir canción para {_tema.Nombre}";
+        const string poner = "Poner música", parar = "Parar música", baja = "Volumen bajo", media = "Volumen medio", alta = "Volumen alto";
+        var opciones = new List<string>();
+        if (Musica.Sonando) opciones.AddRange([parar, baja, media, alta]);
+        else if (Musica.Cancion(_tema) != null) opciones.Add(poner);
+        opciones.Add(elegir);
+
+        string? opcion = await DisplayActionSheetAsync($"Música: {_tema.Emoji} {_tema.Nombre}", "Cerrar", null, [.. opciones]);
+        switch (opcion)
+        {
+            case parar: Musica.Parar(); break;
+            case baja: Musica.Volumen = 0.15f; break;
+            case media: Musica.Volumen = 0.3f; break;
+            case alta: Musica.Volumen = 0.6f; break;
+        }
+        if (opcion != poner && opcion != elegir) return;
+
+        try
+        {
+            if (opcion == elegir)
+            {
+                var audio = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>> { [DevicePlatform.Android] = ["audio/*"] });
+                var archivo = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "Elige una canción", FileTypes = audio });
+                if (archivo is null) return;
+                await Musica.GuardarAsync(_tema, archivo);
+            }
+            if (Musica.Poner(_tema)) return;
+        }
+        catch { }
+        await DisplayAlertAsync("Música", "No se puede reproducir esa canción. Prueba con otra, mejor en MP3.", "Vale");
+#else
+        await Task.CompletedTask;
+#endif
     }
 
     private void IniciarEscuchaJugadores()
@@ -576,7 +639,7 @@ public partial class MainPage : ContentPage
         var apunto = bingo.Count > 0 ? bingo : linea;
 
         string titulo = apunto.Count == 0
-            ? (NavidadCheck.IsChecked ? "🎄 TABLERO GENERAL 🎄" : "TABLERO GENERAL")
+            ? (_tema.Id == "" ? "TABLERO GENERAL" : $"{_tema.Emoji} TABLERO GENERAL {_tema.Emoji}")
             : $"😱 A 1 {(bingo.Count > 0 ? "DEL BINGO" : "DE LA LÍNEA")}: {string.Join(", ", apunto.Select(j => $"{j.Value.Emoji} {j.Value.Nick}"))}";
 
         if (TableroTitulo.Text != titulo)
@@ -783,8 +846,12 @@ public partial class MainPage : ContentPage
         {
 #if ANDROID
             if (await Voz.HablarAsync(texto)) return;
-#endif
+            Musica.Hablando(true); // La voz de reserva no pasa por Voz.ReproducirAsync
+            try { await TextToSpeech.Default.SpeakAsync(texto, opciones); }
+            finally { Musica.Hablando(false); }
+#else
             await TextToSpeech.Default.SpeakAsync(texto, opciones);
+#endif
         }
         catch { } // Sin voz se puede seguir jugando
     }
@@ -839,9 +906,9 @@ public partial class MainPage : ContentPage
         _victoriaTcs = cerrada;
         VictoryOverlay.IsVisible = true;
         VictoryOverlay.Opacity = 0;
-        _confeti.Lanzar(premioLimpio == "BINGO" ? 260 : 110, NavidadCheck.IsChecked);
+        _confeti.Lanzar(premioLimpio == "BINGO" ? 260 : 110, _tema);
         _confetiTimer.Start();
-        var musica = Fanfarria.Sonar(premioLimpio == "BINGO", NavidadCheck.IsChecked);
+        var musica = Fanfarria.Sonar(premioLimpio == "BINGO", _tema.Id == "navidad");
         await VictoryOverlay.FadeTo(1, 500);
         _ = VictoryTitle.ScaleTo(1.2, 500).ContinueWith(t => MainThread.BeginInvokeOnMainThread(() => VictoryTitle.ScaleTo(1.0, 500)));
         await musica;
@@ -1011,7 +1078,8 @@ public partial class MainPage : ContentPage
                         ronda = _ronda,
                         bolas = _bolasSalidas.ToArray(),
                         linea = !_lineaHabilitada,
-                        tema = NavidadCheck.IsChecked ? "navidad" : "",
+                        tema = _tema.Id,
+                        estilo = _tema.Estilo,
                         tele = _codigoTele != null || !BarraPestanas.IsVisible // En PC, la tele es la propia app
                     });
 

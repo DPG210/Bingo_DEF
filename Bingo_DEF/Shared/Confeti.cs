@@ -9,14 +9,12 @@ public sealed class Confeti : IDrawable
         public Color Color = Colors.White;
     }
 
-    private static readonly Color[] ColoresNavidad = new[] { "#E63946", "#2A9D4A", "#FFD700", "#FFFFFF" }
-        .Select(c => Color.FromArgb(c)).ToArray();
-
     private readonly List<Papel> _papeles = new();
 
     // Posiciones y velocidades en proporción al tamaño de la pantalla
-    public void Lanzar(int cantidad, bool navidad)
+    public void Lanzar(int cantidad, Tema tema)
     {
+        var colores = tema.Confeti.Select(c => Color.FromArgb(c)).ToArray();
         var r = Random.Shared;
         _papeles.Clear();
         for (int i = 0; i < cantidad; i++)
@@ -30,7 +28,7 @@ public sealed class Confeti : IDrawable
                 Giro = r.NextSingle() * 360,
                 VelGiro = (r.NextSingle() - 0.5f) * 500,
                 Tam = 10 + r.NextSingle() * 12,
-                Color = navidad ? ColoresNavidad[r.Next(ColoresNavidad.Length)] : ColoresBola.Para(r.Next(1, 91))
+                Color = colores.Length > 0 ? colores[r.Next(colores.Length)] : ColoresBola.Para(r.Next(1, 91))
             });
         }
     }

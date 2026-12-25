@@ -1,0 +1,87 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "Salas": {
+      "$sala": {
+        ".write": "($sala === 'PRUEBA' || $sala === 'TV0000') && !newData.exists()",
+        ".validate": "$sala.matches(/^([0-9A-F]{6}|PRUEBA|TEST|TV[0-9]{4})$/)",
+        "Partida": {
+          ".read": true,
+          ".write": "newData.exists()",
+          ".validate": "newData.hasChildren(['ronda', 'linea']) && newData.child('ronda').isNumber() && newData.child('linea').isBoolean()",
+          "bolas": {
+            "$i": { ".validate": "$i.matches(/^[0-9]{1,2}$/) && newData.isNumber() && newData.val() >= 1 && newData.val() <= 90" }
+          }
+        },
+        "Tele": {
+          ".read": true,
+          ".write": "newData.exists()",
+          ".validate": "newData.hasChildren(['pantalla'])",
+          "pantalla": { ".validate": "newData.isString() && newData.val().length <= 20" }
+        },
+        "Jugadores": {
+          ".read": true,
+          "$id": {
+            ".write": "newData.exists()",
+            ".validate": "newData.hasChildren(['nick', 'emoji', 'ronda'])",
+            "nick": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "emoji": { ".validate": "newData.isString() && newData.val().length <= 20" },
+            "ronda": { ".validate": "newData.isNumber()" },
+            "cartones": { ".validate": "newData.isString() && newData.val().length <= 2000" },
+            "$otro": { ".validate": false }
+          }
+        },
+        "Avisos": {
+          ".read": true,
+          "$clave": {
+            ".write": "!data.exists() && newData.exists()",
+            ".validate": "newData.hasChildren(['jugador', 'tipo', 't', 'ronda'])",
+            "jugador": { ".validate": "newData.isString() && newData.val().length <= 40" },
+            "emoji": { ".validate": "newData.isString() && newData.val().length <= 20" },
+            "tipo": { ".validate": "newData.val() === 'LÍNEA' || newData.val() === 'BINGO'" },
+            "t": { ".validate": "newData.isNumber()" },
+            "ronda": { ".validate": "newData.isNumber()" },
+            "cartones": {
+              "$c": {
+                ".validate": "$c.matches(/^[0-2]$/)",
+                "$f": {
+                  ".validate": "$f.matches(/^[0-2]$/)",
+                  "$n": { ".validate": "$n.matches(/^[0-4]$/) && newData.isNumber() && newData.val() >= 1 && newData.val() <= 90" }
+                }
+              }
+            },
+            "$otro": { ".validate": false }
+          }
+        },
+        "Respuestas": {
+          "$clave": {
+            ".read": true,
+            ".write": "newData.exists()",
+            ".validate": "newData.hasChildren(['valido', 'detalle'])",
+            "valido": { ".validate": "newData.isBoolean()" },
+            "detalle": { ".validate": "newData.isString() && newData.val().length <= 200" },
+            "$otro": { ".validate": false }
+          }
+        },
+        "Viva": {
+          ".read": true,
+          ".write": "newData.exists() && $sala.matches(/^TV[0-9]{4}$/)",
+          "t": { ".validate": "newData.isNumber()" },
+          "$otro": { ".validate": false }
+        },
+        "Enlace": {
+          ".read": true,
+          ".write": "newData.exists() && $sala.matches(/^TV[0-9]{4}$/)",
+          ".validate": "newData.hasChildren(['sala', 't', 'enlace', 'qr'])",
+          "sala": { ".validate": "newData.isString() && newData.val().matches(/^([0-9A-F]{6}|PRUEBA|TEST)$/)" },
+          "t": { ".validate": "newData.isNumber()" },
+          "enlace": { ".validate": "newData.isString() && newData.val().length <= 200" },
+          "qr": { ".validate": "newData.isString() && newData.val().beginsWith('data:image/') && newData.val().length <= 100000" },
+          "$otro": { ".validate": false }
+        },
+        "$otro": { ".validate": false }
+      }
+    }
+  }
+}
