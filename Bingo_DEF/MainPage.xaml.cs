@@ -847,13 +847,20 @@ public partial class MainPage : ContentPage
 #if ANDROID
             if (await Voz.HablarAsync(texto)) return;
             Musica.Hablando(true); // La voz de reserva no pasa por Voz.ReproducirAsync
-            try { await TextToSpeech.Default.SpeakAsync(texto, opciones); }
+            try { await HablarReservaAsync(texto, opciones); }
             finally { Musica.Hablando(false); }
 #else
-            await TextToSpeech.Default.SpeakAsync(texto, opciones);
+            await HablarReservaAsync(texto, opciones);
 #endif
         }
         catch { } // Sin voz se puede seguir jugando
+    }
+
+    // Si la voz se cuelga, los premios se tienen que poder validar igual
+    private static async Task HablarReservaAsync(string texto, SpeechOptions? opciones)
+    {
+        using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await TextToSpeech.Default.SpeakAsync(texto, opciones, limite.Token).WaitAsync(limite.Token);
     }
 
     private void DeshabilitarLinea()
