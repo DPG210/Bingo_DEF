@@ -140,11 +140,9 @@ public partial class MainPage : ContentPage
 #endif
 
 #if ANDROID
-        // El oído no nota igual todo el recorrido: con el cuadrado, la mitad del mando suena a la mitad
-        VolumenVoz.Value = Math.Sqrt(Voz.Volumen);
-        VolumenMusica.Value = Math.Sqrt(Musica.Volumen);
-        _volumenListo = true;
+        VolumenVoz.Value = Voz.Barra;
 #endif
+        ActualizarBarraMusica();
 
         BuildBoard();
         RestaurarPantalla();
@@ -173,7 +171,7 @@ public partial class MainPage : ContentPage
             if (_pantallaTele is null && Platform.CurrentActivity is { } actividad)
             {
                 Window.Stopped += (_, _) => Musica.Pausar(true);
-                Window.Resumed += (_, _) => Musica.Pausar(false);
+                Window.Resumed += (_, _) => { Musica.Pausar(false); ActualizarBarraMusica(); };
                 _pantallaTele = new PantallaTele(actividad, $"https://dpg210.github.io/bingo/tv/?codigo={_codigoPantalla}", OnSegundaPantalla);
             }
 #endif
@@ -536,7 +534,7 @@ public partial class MainPage : ContentPage
         ActualizarTension();
         ActualizarNieve();
 #if ANDROID
-        if (Musica.Activa) Musica.Poner(_tema); // Sin canción se queda en silencio, y sigue al volver a un tema que tenga
+        if (Musica.Activa) { Musica.Poner(_tema); ActualizarBarraMusica(); } // Sin canción se queda en silencio, y sigue al volver a un tema que tenga
 #endif
 
         _ = PublicarPartidaAsync();
@@ -566,14 +564,30 @@ public partial class MainPage : ContentPage
     private void OnVolumenVozChanged(object? sender, ValueChangedEventArgs e)
     {
 #if ANDROID
-        if (_volumenListo) Voz.Volumen = (float)(e.NewValue * e.NewValue);
+        if (_volumenListo) Voz.Barra = e.NewValue;
 #endif
     }
 
     private void OnVolumenMusicaChanged(object? sender, ValueChangedEventArgs e)
     {
 #if ANDROID
-        if (_volumenListo) Musica.Volumen = (float)(e.NewValue * e.NewValue);
+        if (!_volumenListo) return;
+        // El oído no nota igual todo el recorrido: con el cuadrado, a la mitad suena a la mitad
+        if (Musica.Sonando) Musica.Volumen = (float)(e.NewValue * e.NewValue);
+        else VolumenMovil.Poner(e.NewValue);
+#endif
+    }
+
+    private void OnVolumenMusicaSoltado(object? sender, EventArgs e) => ActualizarBarraMusica();
+
+    // Mueve la canción del bingo si está puesta y, si no, la de otra app
+    private void ActualizarBarraMusica()
+    {
+#if ANDROID
+        _volumenListo = false;
+        VolumenMusicaTexto.Text = Musica.Sonando ? "🎵 Música" : "🎵 Otra app";
+        VolumenMusica.Value = Musica.Sonando ? Math.Sqrt(Musica.Volumen) : VolumenMovil.Barra;
+        _volumenListo = true;
 #endif
     }
 
@@ -661,9 +675,10 @@ public partial class MainPage : ContentPage
         string? opcion = await DisplayActionSheetAsync($"Música: {_tema.Emoji} {_tema.Nombre}", "Cerrar", null, [.. opciones]);
         switch (opcion)
         {
-            case parar: Musica.Parar(); break;
+            case parar: Musica.Parar(); ActualizarBarraMusica(); break;
             case otraApp:
                 Musica.Parar();
+                ActualizarBarraMusica();
                 await DisplayAlertAsync("Música de otra app", "Pon la música en Spotify, YouTube Music u otra app y vuelve al bingo. Bajará sola cuando hable el cantor.", "Vale");
                 break;
         }
@@ -678,7 +693,9 @@ public partial class MainPage : ContentPage
                 if (archivo is null) return;
                 await Musica.GuardarAsync(_tema, archivo);
             }
-            if (Musica.Poner(_tema)) return;
+            bool suena = Musica.Poner(_tema);
+            ActualizarBarraMusica();
+            if (suena) return;
         }
         catch { }
         await DisplayAlertAsync("Música", "No se puede reproducir esa canción. Prueba con otra, mejor en MP3.", "Vale");

@@ -27,17 +27,43 @@ public static class Voz
     private static AudioTrack? _silencio;
     private static WifiManager.WifiLock? _wifi;
 
+    private const double SubidaMaxima = 12; // dB por encima de lo normal, con la barra al final
     private static MediaPlayer? _sonando;
+    private static Android.Media.Audiofx.LoudnessEnhancer? _refuerzo;
 
-    /// <summary>Del cantor, el redoble y la fanfarria. De 0 a 1.</summary>
-    public static float Volumen
+    /// <summary>
+    /// Barra del cantor, el redoble y la fanfarria, de 0 a 1. A la mitad suena normal, y por encima se refuerza:
+    /// Android no deja pasar del 100 % de otra forma, y la música de otras apps la tapaba.
+    /// </summary>
+    public static double Barra
     {
-        get => Preferences.Get("voz_volumen", 1f);
-        set
+        get => Preferences.Get("voz_barra", 0.5);
+        set { Preferences.Set("voz_barra", value); AplicarVolumen(); }
+    }
+
+    private static double Decibelios => 40 * Math.Log10(Math.Max(Barra, 0.001)) + SubidaMaxima + VolumenMovil.Compensacion;
+
+    /// <summary>Sin refuerzo, para la voz de reserva. De 0 a 1.</summary>
+    public static float Volumen => (float)Math.Min(1, Math.Pow(10, Decibelios / 20));
+
+    public static void AplicarVolumen()
+    {
+        if (_sonando is not { } reproductor) return;
+        try
         {
-            Preferences.Set("voz_volumen", value);
-            try { _sonando?.SetVolume(value, value); } catch { } // Justo acababa de sonar
+            reproductor.SetVolume(Volumen, Volumen);
+            int refuerzo = (int)(Math.Clamp(Decibelios, 0, 24) * 100); // En centésimas de dB
+            if (refuerzo > 0) _refuerzo ??= new(reproductor.AudioSessionId);
+            _refuerzo?.SetTargetGain(refuerzo);
+            _refuerzo?.SetEnabled(refuerzo > 0);
         }
+        catch { } // Justo acababa de sonar, o el móvil no tiene refuerzo
+    }
+
+    private static void SoltarRefuerzo()
+    {
+        try { _refuerzo?.Release(); } catch { }
+        _refuerzo = null;
     }
 
     /// <summary>Hay una tele por Miracast o cable.</summary>
@@ -121,11 +147,12 @@ public static class Voz
                 reproductor.Prepare();
                 ElegirSalida(reproductor);
                 Musica.Hablando(true);
-                reproductor.SetVolume(Volumen, Volumen);
                 _sonando = reproductor;
+                AplicarVolumen();
                 reproductor.Start();
                 await Task.WhenAny(fin.Task, Task.Delay(reproductor.Duration + 1500));
                 _sonando = null;
+                SoltarRefuerzo();
                 reproductor.Release();
             });
         }
@@ -133,6 +160,7 @@ public static class Voz
         finally
         {
             _sonando = null;
+            SoltarRefuerzo();
             Musica.Hablando(false);
             _turno.Release();
         }
