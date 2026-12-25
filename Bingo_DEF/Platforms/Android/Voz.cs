@@ -27,6 +27,19 @@ public static class Voz
     private static AudioTrack? _silencio;
     private static WifiManager.WifiLock? _wifi;
 
+    private static MediaPlayer? _sonando;
+
+    /// <summary>Del cantor, el redoble y la fanfarria. De 0 a 1.</summary>
+    public static float Volumen
+    {
+        get => Preferences.Get("voz_volumen", 1f);
+        set
+        {
+            Preferences.Set("voz_volumen", value);
+            try { _sonando?.SetVolume(value, value); } catch { } // Justo acababa de sonar
+        }
+    }
+
     /// <summary>Hay una tele por Miracast o cable.</summary>
     public static bool TeleConectada
     {
@@ -108,14 +121,18 @@ public static class Voz
                 reproductor.Prepare();
                 ElegirSalida(reproductor);
                 Musica.Hablando(true);
+                reproductor.SetVolume(Volumen, Volumen);
+                _sonando = reproductor;
                 reproductor.Start();
                 await Task.WhenAny(fin.Task, Task.Delay(reproductor.Duration + 1500));
+                _sonando = null;
                 reproductor.Release();
             });
         }
         catch { } // Sin sonido se puede seguir jugando
         finally
         {
+            _sonando = null;
             Musica.Hablando(false);
             _turno.Release();
         }

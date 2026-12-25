@@ -18,10 +18,7 @@ public static class ComprobadorPremio
             return new(null, "⚠️ No se pudo comprobar solo: mira el cartón.", [], [], []);
 
         // Para línea basta una fila; para bingo hace falta el cartón entero
-        var mejor = leidos
-            .SelectMany((filas, i) => premio == "BINGO"
-                ? new[] { (Carton: i + 1, Numeros: filas.SelectMany(f => f).ToArray()) }
-                : filas.Select(f => (Carton: i + 1, Numeros: f)).ToArray())
+        var mejor = Opciones(premio, leidos)
             .Select(x => (x.Carton, x.Numeros, Faltan: x.Numeros.Where(n => !bolas.Contains(n)).Order().ToArray()))
             .MinBy(x => x.Faltan.Length);
 
@@ -37,6 +34,25 @@ public static class ComprobadorPremio
 
         return new(mejor.Faltan.Length == 0, texto, leidos[mejor.Carton - 1], mejor.Numeros, mejor.Faltan);
     }
+
+    /// <summary>La bola con la que se completó el premio por primera vez. null si no está completo o no se sabe.</summary>
+    /// <param name="bolas">En el orden en que han salido.</param>
+    public static int? BolaDelPremio(string premio, JToken? cartones, IReadOnlyList<int> bolas)
+    {
+        if (LeerCartones(cartones) is not { } leidos) return null;
+
+        var orden = bolas.Select((n, i) => (n, i)).ToDictionary(x => x.n, x => x.i);
+        var completas = Opciones(premio, leidos)
+            .Where(x => x.Numeros.All(orden.ContainsKey))
+            .Select(x => x.Numeros.Max(n => orden[n]))
+            .ToList();
+        return completas.Count > 0 ? bolas[completas.Min()] : null;
+    }
+
+    private static IEnumerable<(int Carton, int[] Numeros)> Opciones(string premio, List<int[][]> cartones) => cartones
+        .SelectMany((filas, i) => premio == "BINGO"
+            ? new[] { (Carton: i + 1, Numeros: filas.SelectMany(f => f).ToArray()) }
+            : filas.Select(f => (Carton: i + 1, Numeros: f)).ToArray());
 
     private static List<int[][]>? LeerCartones(JToken? cartones)
     {

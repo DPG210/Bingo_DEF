@@ -94,6 +94,7 @@ public sealed class PantallaTele : Java.Lang.Object, DisplayManager.IDisplayList
             _web.SetBackgroundColor(Android.Graphics.Color.Rgb(8, 26, 34));
             _web.Settings.JavaScriptEnabled = true;
             _web.Settings.DomStorageEnabled = true;
+            _web.Settings.CacheMode = Android.Webkit.CacheModes.NoCache; // Que la tele no enseñe una versión vieja de la web
             _web.SetWebViewClient(new Cliente(url));
             SetContentView(_web);
             _web.LoadUrl(url);

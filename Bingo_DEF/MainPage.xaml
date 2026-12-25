@@ -168,6 +168,12 @@
                                 <Label Text="Sonido por el móvil, no por la tele" TextColor="#F3F7FA" VerticalOptions="Center"/>
                             </HorizontalStackLayout>
                             <Button x:Name="BtnMusica" Grid.Column="4" IsVisible="False" Text="🎵 MÚSICA" Clicked="OnMusicaClicked" BackgroundColor="#1E5B6E" TextColor="White" FontAttributes="Bold" CornerRadius="14" Margin="0,8,0,0"/>
+                            <Grid x:Name="AjusteVolumen" Grid.Row="1" Grid.ColumnSpan="5" IsVisible="False" ColumnDefinitions="Auto,*" RowDefinitions="48,48" ColumnSpacing="12" Margin="0,8,0,0">
+                                <Label Text="🗣️ Voz" TextColor="#F3F7FA" VerticalOptions="Center"/>
+                                <Slider x:Name="VolumenVoz" Grid.Column="1" Maximum="1" ValueChanged="OnVolumenVozChanged" DragCompleted="OnVolumenVozSoltado" MinimumTrackColor="#C648FF" MaximumTrackColor="#6C8A98" ThumbColor="White" VerticalOptions="Center" SemanticProperties.Description="Volumen de la voz"/>
+                                <Label Grid.Row="1" Text="🎵 Música" TextColor="#F3F7FA" VerticalOptions="Center"/>
+                                <Slider x:Name="VolumenMusica" Grid.Row="1" Grid.Column="1" Maximum="1" ValueChanged="OnVolumenMusicaChanged" MinimumTrackColor="#C648FF" MaximumTrackColor="#6C8A98" ThumbColor="White" VerticalOptions="Center" SemanticProperties.Description="Volumen de la música"/>
+                            </Grid>
                         </Grid>
                     </Border>
                 </VerticalStackLayout>

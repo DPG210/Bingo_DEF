@@ -139,6 +139,13 @@ public partial class MainPage : ContentPage
             elemento.Shadow = null!;
 #endif
 
+#if ANDROID
+        // El oído no nota igual todo el recorrido: con el cuadrado, la mitad del mando suena a la mitad
+        VolumenVoz.Value = Math.Sqrt(Voz.Volumen);
+        VolumenMusica.Value = Math.Sqrt(Musica.Volumen);
+        _volumenListo = true;
+#endif
+
         BuildBoard();
         RestaurarPantalla();
         _ = CargarVoces();
@@ -152,7 +159,7 @@ public partial class MainPage : ContentPage
         bool esMovil = DeviceInfo.Current.Platform == DevicePlatform.Android || DeviceInfo.Current.Platform == DevicePlatform.iOS;
         BarraPestanas.IsVisible = esMovil;
         BtnElegirCartones.IsVisible = esMovil;
-        AjusteSonido.IsVisible = BtnMusica.IsVisible = DeviceInfo.Current.Platform == DevicePlatform.Android;
+        AjusteSonido.IsVisible = BtnMusica.IsVisible = AjusteVolumen.IsVisible = DeviceInfo.Current.Platform == DevicePlatform.Android;
         if (esMovil) CargarCartones();
         else IniciarEscuchaReacciones();
         ActualizarNieve();
@@ -428,7 +435,8 @@ public partial class MainPage : ContentPage
         Grid.SetRow(BtnMarcador, compact ? 1 : 0);
         Grid.SetRow(BtnQR, compact ? 1 : 0);
 
-        AjustesGrid.RowDefinitions = compact ? [.. Enumerable.Range(0, 5).Select(_ => new RowDefinition(GridLength.Auto))] : [];
+        AjustesGrid.RowDefinitions = [.. Enumerable.Range(0, compact ? 6 : 2).Select(_ => new RowDefinition(GridLength.Auto))];
+        Grid.SetRow(AjusteVolumen, compact ? 5 : 1);
         Grid.SetColumnSpan(VoicePicker, compact ? 5 : 1);
         ColocarAjuste(AjusteFrases, compact, 1);
         ColocarAjuste(TemaPicker, compact, 2);
@@ -553,6 +561,28 @@ public partial class MainPage : ContentPage
         PrepararSiguiente();
     }
 
+    private bool _volumenListo; // Al crear la pantalla, los mandos avisan sin que nadie los toque
+
+    private void OnVolumenVozChanged(object? sender, ValueChangedEventArgs e)
+    {
+#if ANDROID
+        if (_volumenListo) Voz.Volumen = (float)(e.NewValue * e.NewValue);
+#endif
+    }
+
+    private void OnVolumenMusicaChanged(object? sender, ValueChangedEventArgs e)
+    {
+#if ANDROID
+        if (_volumenListo) Musica.Volumen = (float)(e.NewValue * e.NewValue);
+#endif
+    }
+
+    // Una muestra, para no esperar a la bola siguiente
+    private async void OnVolumenVozSoltado(object? sender, EventArgs e)
+    {
+        if (!_cantando && !_procesandoAvisos) await HablarAsync("Así se me oye", OpcionesVoz());
+    }
+
     private int UltimaBola => _bolasSalidas.Count > 0 ? _bolasSalidas[^1] : 0;
 
     private void OnNuestrasFrasesClicked(object? sender, EventArgs e)
@@ -621,9 +651,9 @@ public partial class MainPage : ContentPage
     {
 #if ANDROID
         string elegir = $"Elegir canción para {_tema.Nombre}";
-        const string poner = "Poner música", parar = "Parar música", baja = "Volumen bajo", media = "Volumen medio", alta = "Volumen alto", otraApp = "Usar Spotify u otra app";
+        const string poner = "Poner música", parar = "Parar música", otraApp = "Usar Spotify u otra app";
         var opciones = new List<string>();
-        if (Musica.Sonando) opciones.AddRange([parar, baja, media, alta]);
+        if (Musica.Sonando) opciones.Add(parar);
         else if (Musica.Cancion(_tema) != null) opciones.Add(poner);
         opciones.Add(elegir);
         opciones.Add(otraApp);
@@ -632,9 +662,6 @@ public partial class MainPage : ContentPage
         switch (opcion)
         {
             case parar: Musica.Parar(); break;
-            case baja: Musica.Volumen = 0.15f; break;
-            case media: Musica.Volumen = 0.3f; break;
-            case alta: Musica.Volumen = 0.6f; break;
             case otraApp:
                 Musica.Parar();
                 await DisplayAlertAsync("Música de otra app", "Pon la música en Spotify, YouTube Music u otra app y vuelve al bingo. Bajará sola cuando hable el cantor.", "Vale");
@@ -876,6 +903,7 @@ public partial class MainPage : ContentPage
                 return;
 
             _premiosPorDeshacer.Pop();
+            _compartido = null;
             _marcador.Restar(p.Nick, p.Premio == "BINGO", p.PrimerBingo);
             if (p.Ronda == _ronda) _premiosDados.Remove($"{p.Emoji} {p.Nick}|{p.Premio}");
             if (reabrir)
@@ -1051,10 +1079,24 @@ public partial class MainPage : ContentPage
                     _premiosDados.Add(premiado);
                     _marcador.Sumar(nick, emoji, premio == "BINGO", primerBingo);
                     _premiosPorDeshacer.Push((nick, emoji, premio, _ronda, primerBingo));
+
+                    var tambien = await PreguntarCompartidoAsync(nick, emoji, premio, cartones);
+                    foreach (var (_, j) in tambien)
+                    {
+                        // Si además ha cantado, su aviso se confirma solo al llegarle el turno
+                        _premiosDados.Add($"{j.Emoji} {j.Nick}|{premio}");
+                        _marcador.Sumar(j.Nick, j.Emoji, premio == "BINGO", primerBingo: false);
+                        _premiosPorDeshacer.Push((j.Nick, j.Emoji, premio, _ronda, false));
+                    }
+                    if (tambien.Count > 0)
+                        _compartido = new { tipo = premio, bolas = _contadorBolas, ids = tambien.Select(j => j.Key).ToArray() };
+
                     if (premio == "LÍNEA")
                         DeshabilitarLinea();
+                    else if (tambien.Count > 0)
+                        _ = PublicarPartidaAsync();
 
-                    await MostrarAnimacionVictoria(nick, premio, resultado);
+                    await MostrarAnimacionVictoria([nick, .. tambien.Select(j => j.Value.Nick)], premio, resultado);
                 }
             }
         }
@@ -1069,6 +1111,34 @@ public partial class MainPage : ContentPage
             if (_reanudarTrasAvisos)
                 _timer.Start();
         }
+    }
+
+    private object? _compartido; // Para avisar a quien comparte premio sin haber cantado
+
+    /// <returns>Quienes completaron el mismo premio con la misma bola, si el anfitrión lo da por compartido.</returns>
+    private async Task<List<KeyValuePair<string, Jugador>>> PreguntarCompartidoAsync(string nick, string emoji, string premio, JToken? cartones)
+    {
+        if (ComprobadorPremio.BolaDelPremio(premio, cartones, _bolasSalidas) is not { } bola) return [];
+
+        var tambien = _jugadores
+            .Where(j => j.Value.Ronda == _ronda.ToString()
+                && (j.Value.Nick, j.Value.Emoji) != (nick, emoji)
+                && !_premiosDados.Contains($"{j.Value.Emoji} {j.Value.Nick}|{premio}")
+                && ComprobadorPremio.BolaDelPremio(premio, j.Value.Cartones, _bolasSalidas) == bola)
+            .DistinctBy(j => (j.Value.Nick, j.Value.Emoji))
+            .ToList();
+        if (tambien.Count == 0) return [];
+
+        string quienes = Unir(tambien.Select(j => $"{j.Value.Emoji} {j.Value.Nick}"));
+        string que = premio == "BINGO" ? "BINGO" : "LÍNEA";
+        return await MostrarValidacionPersonalizada($"🤝 Con el {bola} también {(tambien.Count == 1 ? "tiene" : "tienen")} {que}: {quienes}.\n¿Premio compartido?")
+            ? tambien : [];
+    }
+
+    private static string Unir(IEnumerable<string> nombres)
+    {
+        var lista = nombres.ToList();
+        return lista.Count < 2 ? string.Concat(lista) : $"{string.Join(", ", lista.SkipLast(1))} y {lista[^1]}";
     }
 
     // El móvil que ha cantado espera esta respuesta
@@ -1113,6 +1183,10 @@ public partial class MainPage : ContentPage
     private static async Task HablarReservaAsync(string texto, SpeechOptions? opciones)
     {
         using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+#if ANDROID
+        opciones ??= new SpeechOptions();
+        opciones.Volume = Voz.Volumen;
+#endif
         await TextToSpeech.Default.SpeakAsync(texto, opciones, limite.Token).WaitAsync(limite.Token);
     }
 
@@ -1136,10 +1210,12 @@ public partial class MainPage : ContentPage
         _ = PublicarPartidaAsync();
     }
 
-    private async Task MostrarAnimacionVictoria(string nick, string premio, ResultadoPremio resultado)
+    private async Task MostrarAnimacionVictoria(List<string> nicks, string premio, ResultadoPremio resultado)
     {
         string premioLimpio = premio.ToUpper().Trim();
-        VictoryMessage.Text = $"¡{nick.ToUpper()} ha ganado {(premioLimpio == "BINGO" ? "el BINGO" : "la LÍNEA")}!";
+        bool compartido = nicks.Count > 1;
+        VictoryTitle.Text = compartido ? "¡PREMIO COMPARTIDO!" : "¡TENEMOS GANADOR!";
+        VictoryMessage.Text = $"¡{Unir(nicks.Select(n => n.ToUpper()))} {(compartido ? "comparten" : "ha ganado")} {(premioLimpio == "BINGO" ? "el BINGO" : "la LÍNEA")}!";
         VictoryEmoji.Text = premioLimpio == "BINGO" ? "👑" : "⭐";
 
         // Tras el bingo, seguir jugando es otra partida, con cartones a elegir
@@ -1155,6 +1231,7 @@ public partial class MainPage : ContentPage
 
         _premioTele = new
         {
+            titulo = VictoryTitle.Text,
             texto = VictoryMessage.Text,
             emoji = VictoryEmoji.Text,
             filas = resultado.Correcto == true ? resultado.Filas : [],
@@ -1172,7 +1249,7 @@ public partial class MainPage : ContentPage
         await VictoryOverlay.FadeTo(1, 500);
         _ = VictoryTitle.ScaleTo(1.2, 500).ContinueWith(t => MainThread.BeginInvokeOnMainThread(() => VictoryTitle.ScaleTo(1.0, 500)));
         await musica;
-        await HablarAsync($"Felicidades {nick}!");
+        await HablarAsync($"¡Felicidades, {Unir(nicks)}!");
         await cerrada.Task; // El siguiente aviso espera a que se cierre esta pantalla
     }
 
@@ -1366,6 +1443,7 @@ public partial class MainPage : ContentPage
                         ronda = _ronda,
                         bolas = _bolasSalidas.ToArray(),
                         linea = !_lineaHabilitada,
+                        compartido = _compartido,
                         tema = _tema.Id,
                         estilo = _tema.Estilo,
                         tele = _codigoTele != null || !BarraPestanas.IsVisible // En PC, la tele es la propia app
@@ -1433,6 +1511,7 @@ public partial class MainPage : ContentPage
         _ronda++; // Misma sala: los móviles cambian de cartones sin volver a escanear el QR
         _bolasSalidas.Clear();
         _premiosDados.Clear();
+        _compartido = null;
         FrasesCantor.Reiniciar();
         ActualizarRepetir();
         _lineaHabilitada = true;
